@@ -1,4 +1,6 @@
+gradio
 faster-whisper
+deep-translator
 edge-tts
-streamlit
-translators
+moviepy==1.0.3
+pydub
