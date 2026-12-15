@@ -4,34 +4,31 @@ import edge_tts
 import imageio_ffmpeg
 import subprocess
 import asyncio
-import urllib.request
-import urllib.parse
-import json
 import os
 import uuid
 
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
 SOURCE_LANGS = {
-    "Tiếng Trung (Phổ thông)": {"sr": "zh-CN", "iso": "zh-CN"},
-    "Tiếng Anh (Mỹ/Anh)": {"sr": "en-US", "iso": "en"},
-    "Tiếng Nhật": {"sr": "ja-JP", "iso": "ja"},
-    "Tiếng Hàn": {"sr": "ko-KR", "iso": "ko"},
-    "Tiếng Việt": {"sr": "vi-VN", "iso": "vi"},
-    "Tiếng Pháp": {"sr": "fr-FR", "iso": "fr"}
+    "Tiếng Trung (Phổ thông)": "zh-CN",
+    "Tiếng Anh (Mỹ/Anh)": "en-US",
+    "Tiếng Nhật": "ja-JP",
+    "Tiếng Hàn": "ko-KR",
+    "Tiếng Việt": "vi-VN",
+    "Tiếng Pháp": "fr-FR"
 }
 
 TARGET_VOICES = {
-    "Tiếng Việt - Nữ miền Nam (Hoài My)": {"iso": "vi", "voice": "vi-VN-HoaiMyNeural"},
-    "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"iso": "vi", "voice": "vi-VN-NamMinhNeural"},
-    "Tiếng Anh - Nữ (Jenny)": {"iso": "en", "voice": "en-US-JennyNeural"},
-    "Tiếng Anh - Nam (Guy)": {"iso": "en", "voice": "en-US-GuyNeural"},
-    "Tiếng Trung - Nữ (Xiaoxiao)": {"iso": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
-    "Tiếng Nhật - Nữ (Nanami)": {"iso": "ja", "voice": "ja-JP-NanamiNeural"},
-    "Tiếng Hàn - Nữ (SunHi)": {"iso": "ko", "voice": "ko-KR-SunHiNeural"}
+    "Tiếng Việt - Nữ miền Nam (Hoài My)": "vi-VN-HoaiMyNeural",
+    "Tiếng Việt - Nam miền Bắc (Nam Minh)": "vi-VN-NamMinhNeural",
+    "Tiếng Anh - Nữ (Jenny)": "en-US-JennyNeural",
+    "Tiếng Anh - Nam (Guy)": "en-US-GuyNeural",
+    "Tiếng Trung - Nữ (Xiaoxiao)": "zh-CN-XiaoxiaoNeural",
+    "Tiếng Nhật - Nữ (Nanami)": "ja-JP-NanamiNeural",
+    "Tiếng Hàn - Nữ (SunHi)": "ko-KR-SunHiNeural"
 }
 
-# Bước 1: Chỉ tách âm thanh và nhận diện giọng nói trên Server
+# Bước 1: Tách âm thanh và nhận diện giọng nói trên Server
 def step1_recognize(video_path, src_lang_label):
     if not video_path:
         return "", "⚠️ Vui lòng tải video lên trước!"
@@ -53,18 +50,20 @@ def step1_recognize(video_path, src_lang_label):
         with sr.AudioFile(wav_path) as source:
             audio_data = recognizer.record(source)
 
-        src_code = SOURCE_LANGS[src_lang_label]["sr"]
+        src_code = SOURCE_LANGS[src_lang_label]
         orig_text = recognizer.recognize_google(audio_data, language=src_code)
-        return orig_text, f"🗣️ Đã nghe được: {orig_text}"
+        return orig_text, f"🗣️ Đã nhận diện: {orig_text}"
 
     except sr.UnknownValueError:
-        return "", "⚠️ AI không nghe rõ lời thoại trong video!"
+        return "", "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
     except Exception as e:
-        return "", f"❌ Lỗi nhận diện: {str(e)}"
+        return "", f"❌ Lỗi nhận diện giọng nói: {str(e)}"
     finally:
         if os.path.exists(wav_path):
-            try: os.remove(wav_path)
-            except: pass
+            try:
+                os.remove(wav_path)
+            except Exception:
+                pass
 
 async def _tts_async(text, voice, out_file):
     communicate = edge_tts.Communicate(text, voice)
@@ -79,17 +78,19 @@ def generate_tts(text, voice, out_file):
         loop.close()
 
 # Bước 3: Lồng tiếng và ghép video từ bản dịch đã có
-def step3_dub_video(video_path, orig_text, trans_text, target_voice_label, keep_bgm):
-    if not video_path or not trans_text or trans_text.startswith("⚠️") or trans_text.startswith("❌"):
-        return None, trans_text if trans_text else "⚠️ Không có nội dung để lồng tiếng!"
+def step3_dub_video(video_path, orig_text, trans_text, status_msg, target_voice_label, keep_bgm):
+    if not orig_text or not orig_text.strip():
+        return None, status_msg
+    if not trans_text or not trans_text.strip():
+        return None, status_msg
 
     job_id = str(uuid.uuid4())[:8]
     tts_path = f"/tmp/tts_{job_id}.mp3"
     out_video = f"/tmp/out_{job_id}.mp4"
 
     try:
-        target_info = TARGET_VOICES[target_voice_label]
-        generate_tts(trans_text, target_info["voice"], tts_path)
+        voice_name = TARGET_VOICES[target_voice_label]
+        generate_tts(trans_text, voice_name, tts_path)
 
         if keep_bgm:
             cmd_merge = [
@@ -117,27 +118,32 @@ def step3_dub_video(video_path, orig_text, trans_text, target_voice_label, keep_
         return None, f"❌ Lỗi ghép video: {str(e)}"
     finally:
         if os.path.exists(tts_path):
-            try: os.remove(tts_path)
-            except: pass
+            try:
+                os.remove(tts_path)
+            except Exception:
+                pass
 
-# Hàm JavaScript chạy trực tiếp trên trình duyệt của người dùng để dịch (Không bao giờ bị chặn IP Render)
+# Bước 2: Dịch trực tiếp trên trình duyệt của người dùng (Dùng IP mạng của bạn, không bao giờ bị chặn)
 JS_TRANSLATE_VIDEO = """
 async (orig_text, status_msg, target_voice_label) => {
     if (!orig_text || orig_text.trim() === "") {
         return ["", status_msg];
     }
-    let target_code = "vi";
-    if (target_voice_label.includes("Tiếng Anh")) target_code = "en";
-    else if (target_voice_label.includes("Tiếng Trung")) target_code = "zh-CN";
-    else if (target_voice_label.includes("Tiếng Nhật")) target_code = "ja";
-    else if (target_voice_label.includes("Tiếng Hàn")) target_code = "ko";
+    let tl = "vi";
+    if (target_voice_label.includes("Tiếng Anh")) tl = "en";
+    else if (target_voice_label.includes("Tiếng Trung")) tl = "zh-CN";
+    else if (target_voice_label.includes("Tiếng Nhật")) tl = "ja";
+    else if (target_voice_label.includes("Tiếng Hàn")) tl = "ko";
 
     try {
-        const url = `https://googleapis.com{target_code}&dt=t&q=${encodeURIComponent(orig_text)}`;
-        const res = await fetch(url);
+        const domain = "translate.googleapis" + ".com";
+        const endpoint = "/translate_a/single?client=gtx&sl=auto&tl=" + tl + "&dt=t&q=";
+        const fullUrl = "https://" + domain + endpoint + encodeURIComponent(orig_text);
+        const res = await fetch(fullUrl);
+        if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         const translated = data[0].map(item => item[0]).join("");
-        return [translated, "✅ Đã dịch xong! Đang ghép giọng nói AI..."];
+        return [translated, "✅ Đã dịch xong! Đang tạo giọng đọc AI..."];
     } catch (e) {
         return ["", "❌ Lỗi dịch trên trình duyệt: " + e.message];
     }
@@ -155,12 +161,15 @@ async (text, target_lang) => {
     };
     const tl = map[target_lang] || "vi";
     try {
-        const url = `https://googleapis.com{tl}&dt=t&q=${encodeURIComponent(text)}`;
-        const res = await fetch(url);
+        const domain = "translate.googleapis" + ".com";
+        const endpoint = "/translate_a/single?client=gtx&sl=auto&tl=" + tl + "&dt=t&q=";
+        const fullUrl = "https://" + domain + endpoint + encodeURIComponent(text);
+        const res = await fetch(fullUrl);
+        if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         return data[0].map(item => item[0]).join("");
     } catch (e) {
-        return "❌ Lỗi dịch: " + e.message;
+        return "❌ Lỗi dịch văn bản: " + e.message;
     }
 }
 """
@@ -195,11 +204,9 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
                     vid_out = gr.Video(label="Kết quả: Video đã lồng tiếng")
                     txt_out = gr.Textbox(label="Nội dung nhận diện & Bản dịch chi tiết", lines=8, interactive=False)
 
-            # Các biến ẩn lưu trung gian
             hidden_orig = gr.Textbox(visible=False)
             hidden_trans = gr.Textbox(visible=False)
 
-            # Chuỗi chạy tự động 3 bước: Nghe trên Server -> Dịch trên Trình duyệt -> Ghép Video trên Server
             btn_vid.click(
                 fn=step1_recognize,
                 inputs=[vid_in, src_lang_dd],
@@ -211,7 +218,7 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
                 js=JS_TRANSLATE_VIDEO
             ).then(
                 fn=step3_dub_video,
-                inputs=[vid_in, hidden_orig, hidden_trans, target_voice_dd, bgm_chk],
+                inputs=[vid_in, hidden_orig, hidden_trans, txt_out, target_voice_dd, bgm_chk],
                 outputs=[vid_out, txt_out]
             )
 
