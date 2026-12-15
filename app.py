@@ -1,148 +1,129 @@
 import os
-import asyncio
 import tempfile
 import shutil
+import soundfile as sf
 import gradio as gr
-import edge_tts
 from faster_whisper import WhisperModel
 from deep_translator import GoogleTranslator
-from moviepy.editor import VideoFileClip, AudioFileClip, CompositeAudioClip
+import edge_tts
 from pydub import AudioSegment
+from moviepy.editor import VideoFileClip, AudioFileClip
 
-# Khởi tạo model Whisper tiny tối ưu cho RAM Render Free
-model = WhisperModel("tiny", device="cpu", compute_type="int8")
+whisper_model = WhisperModel("tiny", device="cpu", compute_type="int8")
 
-# Danh sách giọng đọc Edge-TTS tiếng Việt
-VOICES = {
-    "Nữ miền Nam - Hoài My (Tự nhiên)": "vi-VN-HoaiMyNeural",
-    "Nam miền Bắc - Nam Minh (Trầm ấm)": "vi-VN-NamMinhNeural",
+VOICE_OPTIONS = {
+    "Nữ miền Nam - Hoài My (Tự nhiên)": ("vi-VN-HoaiMyNeural", "+0Hz", "+0%"),
+    "Nam miền Bắc - Nam Minh (Trầm ấm)": ("vi-VN-NamMinhNeural", "+0Hz", "+0%"),
+    "Giọng Review Phim - Nam nhanh": ("vi-VN-NamMinhNeural", "+2Hz", "+15%"),
+    "Giọng Review Phim - Nữ nhanh": ("vi-VN-HoaiMyNeural", "+2Hz", "+15%"),
+    "Giọng Kể Chuyện - Trầm sâu": ("vi-VN-NamMinhNeural", "-15Hz", "-5%"),
+    "Giọng Trẻ Em / Hoạt Hình - Nhí nhảnh": ("vi-VN-HoaiMyNeural", "+35Hz", "+5%")
 }
 
-async def generate_tts(text, voice, output_path, rate="+0%"):
-    communicate = edge_tts.Communicate(text, voice, rate=rate)
+async def generate_tts_segment(text, voice, pitch, rate, output_path):
+    communicate = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
     await communicate.save(output_path)
 
-def dub_video(video_path, voice_label, keep_bg_audio, bg_volume_db):
+async def process_video(video_path, voice_choice, keep_bg, bg_vol):
     if not video_path:
-        return None, "Vui lòng tải video lên trước."
+        return None, "Vui lòng tải video gốc lên trước!"
 
-    voice_id = VOICES[voice_label]
-    temp_dir = tempfile.mkdtemp()
-    
-    # Copy file đầu vào vào thư mục tạm để tránh lỗi đọc metadata từ đường dẫn Gradio
-    safe_input_path = os.path.join(temp_dir, "input_video.mp4")
-    shutil.copy(video_path, safe_input_path)
-
-    orig_audio_path = os.path.join(temp_dir, "orig_audio.wav")
-    final_tts_path = os.path.join(temp_dir, "final_tts.mp3")
-    output_video_path = os.path.join(temp_dir, "dubbed_video.mp4")
-
-    video = None
-    final_video = None
-
+    work_dir = tempfile.mkdtemp()
     try:
-        # 1. Tách âm thanh gốc
-        video = VideoFileClip(safe_input_path)
-        if video.audio is None:
-            return None, "Video này không có âm thanh."
-        
-        duration = video.duration
-        video_fps = video.fps if (video.fps and video.fps > 0) else 24
-        video.audio.write_audiofile(orig_audio_path, fps=44100, logger=None)
+        video = VideoFileClip(video_path)
+        raw_audio_path = os.path.join(work_dir, "raw_audio.wav")
+        # Xuất file WAV chuẩn 16kHz mono để Whisper đọc trực tiếp không cần qua thư viện av
+        video.audio.write_audiofile(raw_audio_path, fps=16000, nbytes=2, codec="pcm_s16le", ffmpeg_params=["-ac", "1"], logger=None)
 
-        # 2. Nhận diện giọng nói & tự động phát hiện ngôn ngữ
-        segments, info = model.transcribe(orig_audio_path, beam_size=5)
+        base_audio = AudioSegment.from_wav(raw_audio_path)
+        if keep_bg:
+            bgm_audio = base_audio.low_pass_filter(300) + base_audio.high_pass_filter(3000)
+            bgm_audio = bgm_audio - abs(bg_vol)
+        else:
+            bgm_audio = AudioSegment.silent(duration=len(base_audio))
+
+        # Đọc mảng âm thanh bằng soundfile để tránh hoàn toàn lỗi av.open()
+        audio_data, _ = sf.read(raw_audio_path, dtype="float32")
+        segments, info = whisper_model.transcribe(audio_data, beam_size=3)
         detected_lang = info.language
 
-        combined_tts = AudioSegment.silent(duration=int(duration * 1000))
-        translator = GoogleTranslator(source="auto", target="vi")
-        transcript_log = [f"Ngôn ngữ phát hiện: {detected_lang}\n"]
+        voice_name, base_pitch, base_rate_str = VOICE_OPTIONS[voice_choice]
+        base_rate_val = int(base_rate_str.replace("%", "").replace("+", ""))
+        translator = GoogleTranslator(source='auto', target='vi')
 
-        # 3. Dịch và tạo giọng đọc khớp mốc thời gian
-        for i, seg in enumerate(segments):
+        transcript_log = [f"Ngôn ngữ gốc tự động nhận diện: {detected_lang.upper()}\n"]
+
+        for idx, seg in enumerate(segments):
             orig_text = seg.text.strip()
             if not orig_text:
                 continue
 
-            translated_text = translator.translate(orig_text)
-            transcript_log.append(f"[{seg.start:.1f}s - {seg.end:.1f}s]: {translated_text}")
+            start_ms = int(seg.start * 1000)
+            end_ms = int(seg.end * 1000)
+            target_duration_ms = end_ms - start_ms
 
-            seg_tts_path = os.path.join(temp_dir, f"seg_{i}.mp3")
-            asyncio.run(generate_tts(translated_text, voice_id, seg_tts_path))
+            if target_duration_ms <= 0:
+                continue
 
-            tts_clip = AudioSegment.from_file(seg_tts_path)
-            target_duration_ms = int((seg.end - seg.start) * 1000)
+            vi_text = translator.translate(orig_text) 
+            transcript_log.append(f"[{seg.start:.1f}s - {seg.end:.1f}s]: {orig_text} -> {vi_text}")
 
-            # Điều chỉnh tốc độ đọc nếu câu dịch dài hơn khung thoại gốc
-            if len(tts_clip) > target_duration_ms and target_duration_ms > 300:
-                speed_ratio = min(len(tts_clip) / target_duration_ms, 1.4)
-                rate_str = f"+{int((speed_ratio - 1) * 100)}%"
-                asyncio.run(generate_tts(translated_text, voice_id, seg_tts_path, rate=rate_str))
-                tts_clip = AudioSegment.from_file(seg_tts_path)
+            temp_tts = os.path.join(work_dir, f"seg_{idx}_raw.mp3")
+            await generate_tts_segment(vi_text, voice_name, base_pitch, base_rate_str, temp_tts)
 
-            combined_tts = combined_tts.overlay(tts_clip, position=int(seg.start * 1000))
+            seg_audio = AudioSegment.from_mp3(temp_tts)
+            actual_duration_ms = len(seg_audio)
 
-        combined_tts.export(final_tts_path, format="mp3")
+            if actual_duration_ms > target_duration_ms:
+                speed_ratio = actual_duration_ms / target_duration_ms
+                extra_rate = min(int((speed_ratio - 1) * 100), 65)
+                adjusted_rate = f"+{base_rate_val + extra_rate}%"
 
-        # 4. Xử lý giữ nhạc nền & lọc bớt giọng nói gốc
-        tts_audio_clip = AudioFileClip(final_tts_path)
-        if keep_bg_audio:
-            bg_seg = AudioSegment.from_file(orig_audio_path)
-            bg_filtered = bg_seg.low_pass_filter(300).overlay(bg_seg.high_pass_filter(3400))
-            bg_filtered = bg_filtered + bg_volume_db
-            bg_path = os.path.join(temp_dir, "bg_audio.mp3")
-            bg_filtered.export(bg_path, format="mp3")
+                synced_tts = os.path.join(work_dir, f"seg_{idx}_synced.mp3")
+                await generate_tts_segment(vi_text, voice_name, base_pitch, adjusted_rate, synced_tts)
+                seg_audio = AudioSegment.from_mp3(synced_tts)
 
-            bg_audio_clip = AudioFileClip(bg_path)
-            final_audio = CompositeAudioClip([bg_audio_clip, tts_audio_clip])
-        else:
-            final_audio = tts_audio_clip
+            bgm_audio = bgm_audio.overlay(seg_audio, position=start_ms)
 
-        # 5. Xuất video (dùng temp_audiofile cố định để tránh lỗi metadata_errors trên Linux/Render)
-        temp_aac = os.path.join(temp_dir, "temp-audio.m4a")
-        final_video = video.set_audio(final_audio)
-        final_video.write_videofile(
-            output_video_path,
-            codec="libx264",
-            audio_codec="aac",
-            temp_audiofile=temp_aac,
-            remove_temp=True,
-            fps=video_fps,
-            preset="ultrafast",
-            logger=None
-        )
+        dubbed_audio_path = os.path.join(work_dir, "dubbed_audio.wav")
+        bgm_audio.export(dubbed_audio_path, format="wav")
+
+        output_video_path = os.path.join(tempfile.gettempdir(), "output_dubbed.mp4")
+        new_audio_clip = AudioFileClip(dubbed_audio_path)
+        final_video = video.set_audio(new_audio_clip)
+        final_video.write_videofile(output_video_path, codec="libx264", audio_codec="aac", logger=None)
+
+        video.close()
+        new_audio_clip.close()
+        final_video.close()
 
         return output_video_path, "\n".join(transcript_log)
 
     except Exception as e:
-        return None, f"Lỗi xử lý video: {str(e)}"
-
+        return None, f"Lỗi xử lý: {str(e)}"
     finally:
-        if video:
-            video.close()
-        if final_video:
-            final_video.close()
+        shutil.rmtree(work_dir, ignore_errors=True)
 
-# Giao diện Gradio
 with gr.Blocks(title="AI Video Dubbing") as demo:
-    gr.Markdown("## 🎬 Tự Động Dịch & Lồng Tiếng Video AI")
+    gr.Markdown("## Tự Động Dịch & Lồng Tiếng Video AI")
     with gr.Row():
         with gr.Column():
             video_input = gr.Video(label="Tải video gốc lên")
             voice_dropdown = gr.Dropdown(
-                choices=list(VOICES.keys()),
+                choices=list(VOICE_OPTIONS.keys()),
                 value="Nữ miền Nam - Hoài My (Tự nhiên)",
                 label="Chọn giọng đọc tiếng Việt"
             )
             keep_bg = gr.Checkbox(value=True, label="Giữ lại nhạc nền gốc (giảm tiếng nhân vật)")
             bg_vol = gr.Slider(minimum=-30, maximum=0, value=-12, step=1, label="Âm lượng nhạc nền (dB)")
             run_btn = gr.Button("Bắt đầu lồng tiếng", variant="primary")
+
         with gr.Column():
             video_output = gr.Video(label="Video đã lồng tiếng")
             log_output = gr.Textbox(label="Nội dung đã dịch", lines=10)
 
     run_btn.click(
-        fn=dub_video,
+        fn=process_video,
         inputs=[video_input, voice_dropdown, keep_bg, bg_vol],
         outputs=[video_output, log_output]
     )
