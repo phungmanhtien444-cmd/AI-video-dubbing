@@ -1,6 +1,5 @@
 import gradio as gr
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
 import edge_tts
 import imageio_ffmpeg
 import subprocess
@@ -32,29 +31,40 @@ TARGET_VOICES = {
     "Tiếng Hàn - Nữ (SunHi)": {"iso": "ko", "voice": "ko-KR-SunHiNeural"}
 }
 
-def translate_safe(text, src_iso, target_iso):
-    if not text or src_iso == target_iso:
-        return text
+# Bước 1: Chỉ tách âm thanh và nhận diện giọng nói trên Server
+def step1_recognize(video_path, src_lang_label):
+    if not video_path:
+        return "", "⚠️ Vui lòng tải video lên trước!"
 
-    # Cách 1: Gọi trực tiếp API MyMemory (Không bị chặn IP Render)
+    job_id = str(uuid.uuid4())[:8]
+    wav_path = f"/tmp/audio_{job_id}.wav"
+
     try:
-        query = urllib.parse.urlencode({
-            "q": text.encode("utf-8"),
-            "langpair": f"{src_iso}|{target_iso}"
-        })
-        api_url = "https://" + "api.mymemory.translated.net/get?" + query
-        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8")
-            data = json.loads(raw)
-            result = data.get("responseData", {}).get("translatedText", "")
-            if result and "MYMEMORY WARNING" not in result.upper():
-                return result
-    except Exception:
-        pass
+        cmd_extract = [
+            FFMPEG_BIN, "-y", "-i", video_path,
+            "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_path
+        ]
+        subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
-    # Cách 2: Dự phòng bằng GoogleTranslator
-    return GoogleTranslator(source="auto", target=target_iso).translate(text)
+        if not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1000:
+            return "", "⚠️ Video này không có âm thanh hoặc âm thanh quá ngắn!"
+
+        recognizer = sr.Recognizer()
+        with sr.AudioFile(wav_path) as source:
+            audio_data = recognizer.record(source)
+
+        src_code = SOURCE_LANGS[src_lang_label]["sr"]
+        orig_text = recognizer.recognize_google(audio_data, language=src_code)
+        return orig_text, f"🗣️ Đã nghe được: {orig_text}"
+
+    except sr.UnknownValueError:
+        return "", "⚠️ AI không nghe rõ lời thoại trong video!"
+    except Exception as e:
+        return "", f"❌ Lỗi nhận diện: {str(e)}"
+    finally:
+        if os.path.exists(wav_path):
+            try: os.remove(wav_path)
+            except: pass
 
 async def _tts_async(text, voice, out_file):
     communicate = edge_tts.Communicate(text, voice)
@@ -68,47 +78,19 @@ def generate_tts(text, voice, out_file):
     finally:
         loop.close()
 
-def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
-    if not video_path:
-        return None, "⚠️ Vui lòng tải video lên trước!"
+# Bước 3: Lồng tiếng và ghép video từ bản dịch đã có
+def step3_dub_video(video_path, orig_text, trans_text, target_voice_label, keep_bgm):
+    if not video_path or not trans_text or trans_text.startswith("⚠️") or trans_text.startswith("❌"):
+        return None, trans_text if trans_text else "⚠️ Không có nội dung để lồng tiếng!"
 
     job_id = str(uuid.uuid4())[:8]
-    wav_path = f"/tmp/audio_{job_id}.wav"
     tts_path = f"/tmp/tts_{job_id}.mp3"
     out_video = f"/tmp/out_{job_id}.mp4"
 
     try:
-        # 1. Tách âm thanh bằng FFmpeg
-        cmd_extract = [
-            FFMPEG_BIN, "-y", "-i", video_path,
-            "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_path
-        ]
-        subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-
-        if not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1000:
-            return None, "⚠️ Video này không có âm thanh hoặc âm thanh quá ngắn!"
-
-        # 2. Nhận diện giọng nói thành văn bản
-        recognizer = sr.Recognizer()
-        with sr.AudioFile(wav_path) as source:
-            audio_data = recognizer.record(source)
-
-        src_info = SOURCE_LANGS[src_lang_label]
-        try:
-            orig_text = recognizer.recognize_google(audio_data, language=src_info["sr"])
-        except sr.UnknownValueError:
-            return None, "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
-        except sr.RequestError as e:
-            return None, f"⚠️ Lỗi kết nối nhận diện giọng nói: {e}"
-
-        # 3. Dịch văn bản sang ngôn ngữ đích
         target_info = TARGET_VOICES[target_voice_label]
-        trans_text = translate_safe(orig_text, src_info["iso"], target_info["iso"])
-
-        # 4. Tạo giọng đọc AI
         generate_tts(trans_text, target_info["voice"], tts_path)
 
-        # 5. Ghép âm thanh mới vào video
         if keep_bgm:
             cmd_merge = [
                 FFMPEG_BIN, "-y", "-i", video_path, "-i", tts_path,
@@ -126,37 +108,62 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         subprocess.run(cmd_merge, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
         result_text = (
-            f"🗣️ LỜI THOẠI GỐC ({src_lang_label}):\n{orig_text}\n\n"
+            f"🗣️ LỜI THOẠI GỐC:\n{orig_text}\n\n"
             f"✅ BẢN DỊCH LỒNG TIẾNG ({target_voice_label}):\n{trans_text}"
         )
         return out_video, result_text
 
     except Exception as e:
-        return None, f"❌ Lỗi xử lý: {str(e)}"
-
+        return None, f"❌ Lỗi ghép video: {str(e)}"
     finally:
-        for temp_f in [wav_path, tts_path]:
-            if os.path.exists(temp_f):
-                try:
-                    os.remove(temp_f)
-                except Exception:
-                    pass
+        if os.path.exists(tts_path):
+            try: os.remove(tts_path)
+            except: pass
 
-def translate_text(text, src_lang, target_lang):
-    if not text or not text.strip():
-        return "⚠️ Vui lòng nhập văn bản cần dịch!"
-    try:
-        iso_map = {
-            "Tiếng Việt": "vi",
-            "Tiếng Anh": "en",
-            "Tiếng Trung": "zh-CN",
-            "Tiếng Nhật": "ja",
-            "Tiếng Hàn": "ko",
-            "Tiếng Pháp": "fr"
-        }
-        return translate_safe(text, iso_map[src_lang], iso_map[target_lang])
-    except Exception as e:
-        return f"❌ Lỗi dịch văn bản: {str(e)}"
+# Hàm JavaScript chạy trực tiếp trên trình duyệt của người dùng để dịch (Không bao giờ bị chặn IP Render)
+JS_TRANSLATE_VIDEO = """
+async (orig_text, status_msg, target_voice_label) => {
+    if (!orig_text || orig_text.trim() === "") {
+        return ["", status_msg];
+    }
+    let target_code = "vi";
+    if (target_voice_label.includes("Tiếng Anh")) target_code = "en";
+    else if (target_voice_label.includes("Tiếng Trung")) target_code = "zh-CN";
+    else if (target_voice_label.includes("Tiếng Nhật")) target_code = "ja";
+    else if (target_voice_label.includes("Tiếng Hàn")) target_code = "ko";
+
+    try {
+        const url = `https://googleapis.com{target_code}&dt=t&q=${encodeURIComponent(orig_text)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        const translated = data[0].map(item => item[0]).join("");
+        return [translated, "✅ Đã dịch xong! Đang ghép giọng nói AI..."];
+    } catch (e) {
+        return ["", "❌ Lỗi dịch trên trình duyệt: " + e.message];
+    }
+}
+"""
+
+JS_TRANSLATE_TEXT = """
+async (text, target_lang) => {
+    if (!text || text.trim() === "") {
+        return "⚠️ Vui lòng nhập văn bản cần dịch!";
+    }
+    const map = {
+        "Tiếng Việt": "vi", "Tiếng Anh": "en", "Tiếng Trung": "zh-CN",
+        "Tiếng Nhật": "ja", "Tiếng Hàn": "ko", "Tiếng Pháp": "fr"
+    };
+    const tl = map[target_lang] || "vi";
+    try {
+        const url = `https://googleapis.com{tl}&dt=t&q=${encodeURIComponent(text)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        return data[0].map(item => item[0]).join("");
+    } catch (e) {
+        return "❌ Lỗi dịch: " + e.message;
+    }
+}
+"""
 
 with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
     gr.Markdown(
@@ -188,9 +195,23 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
                     vid_out = gr.Video(label="Kết quả: Video đã lồng tiếng")
                     txt_out = gr.Textbox(label="Nội dung nhận diện & Bản dịch chi tiết", lines=8, interactive=False)
 
+            # Các biến ẩn lưu trung gian
+            hidden_orig = gr.Textbox(visible=False)
+            hidden_trans = gr.Textbox(visible=False)
+
+            # Chuỗi chạy tự động 3 bước: Nghe trên Server -> Dịch trên Trình duyệt -> Ghép Video trên Server
             btn_vid.click(
-                fn=process_video,
-                inputs=[vid_in, src_lang_dd, target_voice_dd, bgm_chk],
+                fn=step1_recognize,
+                inputs=[vid_in, src_lang_dd],
+                outputs=[hidden_orig, txt_out]
+            ).then(
+                fn=None,
+                inputs=[hidden_orig, txt_out, target_voice_dd],
+                outputs=[hidden_trans, txt_out],
+                js=JS_TRANSLATE_VIDEO
+            ).then(
+                fn=step3_dub_video,
+                inputs=[vid_in, hidden_orig, hidden_trans, target_voice_dd, bgm_chk],
                 outputs=[vid_out, txt_out]
             )
 
@@ -202,26 +223,21 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
                         lines=7,
                         placeholder="Dán đoạn văn bản tiếng Trung, Anh, Nhật, Hàn... vào đây"
                     )
-                    with gr.Row():
-                        src_txt_dd = gr.Dropdown(
-                            choices=["Tiếng Trung", "Tiếng Anh", "Tiếng Việt", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
-                            value="Tiếng Trung",
-                            label="Ngôn ngữ gốc"
-                        )
-                        lang_dd = gr.Dropdown(
-                            choices=["Tiếng Việt", "Tiếng Anh", "Tiếng Trung", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
-                            value="Tiếng Việt",
-                            label="Dịch sang ngôn ngữ"
-                        )
+                    lang_dd = gr.Dropdown(
+                        choices=["Tiếng Việt", "Tiếng Anh", "Tiếng Trung", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
+                        value="Tiếng Việt",
+                        label="Dịch sang ngôn ngữ"
+                    )
                     btn_txt = gr.Button("✨ Dịch Văn Bản", variant="primary")
 
                 with gr.Column():
                     txt_res = gr.Textbox(label="Kết quả bản dịch", lines=9, interactive=False)
 
             btn_txt.click(
-                fn=translate_text,
-                inputs=[txt_in, src_txt_dd, lang_dd],
-                outputs=txt_res
+                fn=None,
+                inputs=[txt_in, lang_dd],
+                outputs=txt_res,
+                js=JS_TRANSLATE_TEXT
             )
 
 if __name__ == "__main__":
