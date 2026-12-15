@@ -1,7 +1,4 @@
 faster-whisper
 edge-tts
 streamlit
-transformers
-torch
-sentencepiece
-sacremoses
+translators
