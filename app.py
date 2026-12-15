@@ -1,58 +1,45 @@
 import streamlit as st
-import subprocess
-import asyncio
-import wave
+import subprocess, asyncio, wave, edge_tts, imageio_ffmpeg
 import numpy as np
-import edge_tts
-import imageio_ffmpeg
 from faster_whisper import WhisperModel
-from deep_translator import GoogleTranslator
+from deep_translator import MyMemoryTranslator
 
-st.set_page_config(page_title="AI Video Dubbing", page_icon="🎬", layout="wide")
-st.title("🎬 AI Video Dubbing – Dịch thuật & Lồng tiếng Tự động")
-st.caption("Đồ án môn học AI Project – Sử dụng Pretrained Models (Whisper & Edge-TTS)")
+st.set_page_config(page_title="AI Video Dubbing", layout="wide")
+st.title("🎬 AI Dịch & Lồng Tiếng Video Tự Động")
 
 @st.cache_resource
-def load_model():
+def load_m():
     return WhisperModel("tiny", device="cpu", compute_type="int8")
 
-whisper_model = load_model()
+m = load_m()
 
-async def tao_giong_doc(text, voice, output_file):
-    tts = edge_tts.Communicate(text, voice)
-    await tts.save(output_file)
+async def tts(t, v, o):
+    await edge_tts.Communicate(t, v).save(o)
 
-def doc_file_wav(wav_path):
-    with wave.open(wav_path, "rb") as wf:
-        frames = wf.readframes(wf.getnframes())
-        audio_np = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-    return audio_np
+def r_wav(p):
+    with wave.open(p, "rb") as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
-col1, col2 = st.columns(2)
+c1, c2 = st.columns(2)
+with c1:
+    up = st.file_uploader("1. Tải video (MP4, MOV, AVI)", type=["mp4", "mov", "avi"])
+    lg = st.selectbox("Ngôn ngữ gốc:", ["zh-CN (Trung)", "en-US (Anh)", "ja-JP (Nhật)", "ko-KR (Hàn)"])
+    vo = st.radio("Giọng đọc:", ["Nữ (Hoài My)", "Nam (Nam Minh)"])
+    go = st.button("🚀 Dịch & Lồng tiếng", type="primary", use_container_width=True)
 
-with col1:
-    uploaded_file = st.file_uploader("1. Tải video gốc lên (MP4, MOV, AVI - dưới 1 phút)", type=["mp4", "mov", "avi"])
-    giong_doc = st.radio("Chọn giọng lồng tiếng:", ["Nữ (Hoài My)", "Nam (Nam Minh)"])
-    btn_run = st.button("🚀 Dịch & Lồng tiếng ngay", type="primary", use_container_width=True)
-
-with col2:
-    st.subheader("2. Kết quả xử lý")
-    if uploaded_file is not None and btn_run:
-        with st.spinner("AI đang nghe, dịch và lồng tiếng cho video... Vui lòng đợi 15-30 giây..."):
-            with open("input_video.mp4", "wb") as f:
-                f.write(uploaded_file.read())
-            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-            subprocess.run([ffmpeg_exe, "-y", "-i", "input_video.mp4", "-ar", "16000", "-ac", "1", "audio_goc.wav"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            audio_data = doc_file_wav("audio_goc.wav")
-            segments, _ = whisper_model.transcribe(audio_data)
-            loi_thoai_goc = " ".join([seg.text for seg in segments])
-            loi_thoai_dich = GoogleTranslator(source='auto', target='vi').translate(loi_thoai_goc)
-            voice = "vi-VN-HoaiMyNeural" if giong_doc == "Nữ (Hoài My)" else "vi-VN-NamMinhNeural"
-            asyncio.run(tao_giong_doc(loi_thoai_dich, voice, "giong_doc_ai.mp3"))
-            video_ket_qua = "video_da_long_tieng.mp4"
-            lenh_ghep = [ffmpeg_exe, "-y", "-i", "input_video.mp4", "-i", "giong_doc_ai.mp3", "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", video_ket_qua]
-            subprocess.run(lenh_ghep, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            st.success("Hoàn thành!")
-            st.video(video_ket_qua)
-            st.text_area("Lời thoại gốc AI nhận diện:", loi_thoai_goc, height=100)
-            st.text_area("Bản dịch tiếng Việt:", loi_thoai_dich, height=100)
+with c2:
+    st.subheader("2. Kết quả")
+    if up and go:
+        with st.spinner("Đang xử lý..."):
+            open("in.mp4", "wb").write(up.read())
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            subprocess.run([ff, "-y", "-i", "in.mp4", "-ar", "16000", "-ac", "1", "a.wav"], capture_output=True)
+            txt = " ".join([s.text for s in m.transcribe(r_wav("a.wav"))[0]])
+            vi = MyMemoryTranslator(source=lg.split()[0], target='vi-VN').translate(txt)
+            v = "vi-VN-HoaiMyNeural" if "Nữ" in vo else "vi-VN-NamMinhNeural"
+            asyncio.run(tts(vi, v, "out.mp3"))
+            subprocess.run([ff, "-y", "-i", "in.mp4", "-i", "out.mp3", "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", "out.mp4"], capture_output=True)
+            st.success("Xong!")
+            st.video("out.mp4")
+            st.text_area("Lời gốc:", txt, height=80)
+            st.text_area("Dịch:", vi, height=80)
