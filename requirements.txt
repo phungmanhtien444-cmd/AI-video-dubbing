@@ -1,5 +1,6 @@
 gradio
-faster-whisper
+faster-whisper>=1.1.0
+av>=13.0.0
 deep-translator
 edge-tts
 moviepy==1.0.3
