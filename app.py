@@ -5,9 +5,10 @@ from faster_whisper import WhisperModel
 from deep_translator import GoogleTranslator
 from moviepy.editor import VideoFileClip, AudioFileClip, CompositeAudioClip
 import gc
+import os
 
-# Dùng model 'tiny' siêu nhẹ để không bao giờ bị tràn RAM trên server miễn phí
-whisper_model = WhisperModel("tiny", device="cpu", compute_type="int8")
+# Khởi tạo biến trống để web mở lên ngay lập tức không bị treo khi deploy
+whisper_model = None
 
 VOICES = {
     "Nữ miền Nam - Hoài My (Tự nhiên)": "vi-VN-HoaiMyNeural",
@@ -26,11 +27,20 @@ async def make_tts(text, voice, out_path):
     await communicate.save(out_path)
 
 def process_video(video_path, voice_choice, keep_bgm):
+    global whisper_model
     if not video_path:
         return None, "Vui lòng tải video lên trước!"
     
+    # Chỉ tải model AI khi người dùng bấm nút chạy
+    if whisper_model is None:
+        whisper_model = WhisperModel("tiny", device="cpu", compute_type="int8")
+        
     # 1. Tách âm thanh
     video = VideoFileClip(video_path)
+    if video.audio is None:
+        video.close()
+        return None, "Video này không có âm thanh!"
+        
     audio_path = "temp_audio.wav"
     video.audio.write_audiofile(audio_path, logger=None)
     
@@ -51,8 +61,8 @@ def process_video(video_path, voice_choice, keep_bgm):
     
     # 5. Ghép âm thanh vào video
     new_voice = AudioFileClip(tts_path)
-    if keep_bgm and video.audio is not None:
-        bg_music = video.audio.volumex(0.15) # Giảm tiếng gốc xuống 15% làm nhạc nền
+    if keep_bgm:
+        bg_music = video.audio.volumex(0.15)
         final_audio = CompositeAudioClip([bg_music, new_voice])
     else:
         final_audio = new_voice
@@ -102,4 +112,6 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng") as demo:
                     txt_res = gr.Textbox(label="Kết quả bản dịch", lines=8)
             btn_txt.click(translate_text_only, inputs=[txt_in, lang_dd], outputs=txt_res)
 
-demo.launch()
+# Cấu hình cổng chạy chuẩn cho Render
+port = int(os.environ.get("PORT", 7860))
+demo.launch(server_name="0.0.0.0", server_port=port)
