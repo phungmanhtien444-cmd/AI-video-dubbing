@@ -8,10 +8,8 @@ import asyncio
 import os
 import uuid
 
-# Lấy đường dẫn công cụ FFmpeg tích hợp sẵn
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
-# Danh sách ngôn ngữ gốc của video (Hỗ trợ nhận diện chính xác)
 SOURCE_LANGS = {
     "Tiếng Trung (Phổ thông)": "zh-CN",
     "Tiếng Anh (Mỹ/Anh)": "en-US",
@@ -21,12 +19,10 @@ SOURCE_LANGS = {
     "Tiếng Pháp": "fr-FR"
 }
 
-# Danh sách giọng đọc AI lồng tiếng
 TARGET_VOICES = {
     "Tiếng Việt - Nữ miền Nam (Hoài My)": {"code": "vi", "voice": "vi-VN-HoaiMyNeural"},
     "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"code": "vi", "voice": "vi-VN-NamMinhNeural"},
     "Tiếng Anh - Nữ (Jenny)": {"code": "en", "voice": "en-US-JennyNeural"},
-    "Tiếng Anh - Nam (Guy)": {"code": "en", "voice": "en-US-GuyNeural"},
     "Tiếng Trung - Nữ (Xiaoxiao)": {"code": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
     "Tiếng Nhật - Nữ (Nanami)": {"code": "ja", "voice": "ja-JP-NanamiNeural"},
     "Tiếng Hàn - Nữ (SunHi)": {"code": "ko", "voice": "ko-KR-SunHiNeural"}
@@ -54,7 +50,7 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
     out_video = f"/tmp/out_{job_id}.mp4"
 
     try:
-        # 1. Tách âm thanh từ video ra chuẩn WAV 16kHz bằng FFmpeg (Siêu nhẹ, 0 tốn RAM)
+        # 1. Tách âm thanh bằng FFmpeg
         cmd_extract = [
             FFMPEG_BIN, "-y", "-i", video_path,
             "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_path
@@ -64,7 +60,7 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         if not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1000:
             return None, "⚠️ Video này không có âm thanh hoặc âm thanh quá ngắn!"
 
-        # 2. Nhận diện giọng nói thành văn bản (Pretrained Speech Recognition)
+        # 2. Nhận diện giọng nói thành văn bản
         recognizer = sr.Recognizer()
         with sr.AudioFile(wav_path) as source:
             audio_data = recognizer.record(source)
@@ -73,20 +69,19 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         try:
             orig_text = recognizer.recognize_google(audio_data, language=src_code)
         except sr.UnknownValueError:
-            return None, "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn hoặc chọn đúng ngôn ngữ gốc!"
+            return None, "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
         except sr.RequestError as e:
             return None, f"⚠️ Lỗi kết nối dịch vụ nhận diện giọng nói: {e}"
 
-        # 3. Dịch văn bản sang ngôn ngữ đích
+        # 3. Dịch văn bản
         target_info = TARGET_VOICES[target_voice_label]
         trans_text = GoogleTranslator(source="auto", target=target_info["code"]).translate(orig_text)
 
-        # 4. Tạo giọng đọc AI lồng tiếng (Microsoft Edge-TTS)
+        # 4. Tạo giọng đọc AI
         generate_tts(trans_text, target_info["voice"], tts_path)
 
-        # 5. Ghép âm thanh mới vào video bằng FFmpeg
+        # 5. Ghép âm thanh mới vào video
         if keep_bgm:
-            # Giữ tiếng gốc ở mức 15% làm nhạc nền, trộn cùng giọng đọc AI ở mức 120%
             cmd_merge = [
                 FFMPEG_BIN, "-y", "-i", video_path, "-i", tts_path,
                 "-filter_complex", "[0:a]volume=0.15[a0];[1:a]volume=1.2[a1];[a0][a1]amix=inputs=2:duration=first[aout]",
@@ -94,7 +89,6 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
                 "-c:v", "copy", "-c:a", "aac", out_video
             ]
         else:
-            # Thay thế hoàn toàn âm thanh gốc bằng giọng đọc AI
             cmd_merge = [
                 FFMPEG_BIN, "-y", "-i", video_path, "-i", tts_path,
                 "-map", "0:v", "-map", "1:a",
@@ -110,10 +104,9 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         return out_video, result_text
 
     except Exception as e:
-        return None, f"❌ Đã xảy ra lỗi trong quá trình xử lý: {str(e)}"
+        return None, f"❌ Lỗi xử lý: {str(e)}"
 
     finally:
-        # Xóa file tạm để giải phóng bộ nhớ máy chủ
         for temp_f in [wav_path, tts_path]:
             if os.path.exists(temp_f):
                 try:
@@ -137,8 +130,7 @@ def translate_text(text, target_lang):
     except Exception as e:
         return f"❌ Lỗi dịch văn bản: {str(e)}"
 
-# Giao diện Web 2 Tab hoàn chỉnh
-with gr.Blocks(theme=gr.themes.Soft(), title="AI Dịch & Lồng Tiếng Video") as demo:
+with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
     gr.Markdown(
         """
         # 🎬 Ứng Dụng AI Tự Động Dịch & Lồng Tiếng Video Đa Ngôn Ngữ
@@ -147,7 +139,6 @@ with gr.Blocks(theme=gr.themes.Soft(), title="AI Dịch & Lồng Tiếng Video")
     )
 
     with gr.Tabs():
-        # TAB 1: LỒNG TIẾNG VIDEO
         with gr.TabItem("🎥 Dịch & Lồng Tiếng Video"):
             with gr.Row():
                 with gr.Column(scale=1):
@@ -163,7 +154,7 @@ with gr.Blocks(theme=gr.themes.Soft(), title="AI Dịch & Lồng Tiếng Video")
                         label="3. Chọn ngôn ngữ & giọng đọc lồng tiếng"
                     )
                     bgm_chk = gr.Checkbox(value=True, label="Giữ lại nhạc nền gốc (giảm nhỏ tiếng nhân vật)")
-                    btn_vid = gr.Button("🚀 Bắt Đầu Dịch & Lồng Tiếng", variant="primary", size="lg")
+                    btn_vid = gr.Button("🚀 Bắt Đầu Dịch & Lồng Tiếng", variant="primary")
 
                 with gr.Column(scale=1):
                     vid_out = gr.Video(label="Kết quả: Video đã lồng tiếng")
@@ -175,7 +166,6 @@ with gr.Blocks(theme=gr.themes.Soft(), title="AI Dịch & Lồng Tiếng Video")
                 outputs=[vid_out, txt_out]
             )
 
-        # TAB 2: DỊCH VĂN BẢN
         with gr.TabItem("📝 Dịch Văn Bản Nhanh"):
             with gr.Row():
                 with gr.Column():
@@ -200,5 +190,6 @@ with gr.Blocks(theme=gr.themes.Soft(), title="AI Dịch & Lồng Tiếng Video")
                 outputs=txt_res
             )
 
-port = int(os.environ.get("PORT", 7860))
-demo.launch(server_name="0.0.0.0", server_port=port)
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 7860))
+    demo.launch(server_name="0.0.0.0", server_port=port)
