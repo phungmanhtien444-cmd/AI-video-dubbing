@@ -1,40 +1,46 @@
 import gradio as gr
 import speech_recognition as sr
-from deep_translator import GoogleTranslator, MyMemoryTranslator
 import edge_tts
 import imageio_ffmpeg
 import subprocess
 import asyncio
+import urllib.request
+import urllib.parse
+import json
 import os
 import uuid
 
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
 SOURCE_LANGS = {
-    "Tiếng Trung (Phổ thông)": {"sr": "zh-CN", "mm": "zh-CN"},
-    "Tiếng Anh (Mỹ/Anh)": {"sr": "en-US", "mm": "en-US"},
-    "Tiếng Nhật": {"sr": "ja-JP", "mm": "ja-JP"},
-    "Tiếng Hàn": {"sr": "ko-KR", "mm": "ko-KR"},
-    "Tiếng Việt": {"sr": "vi-VN", "mm": "vi-VN"},
-    "Tiếng Pháp": {"sr": "fr-FR", "mm": "fr-FR"}
+    "Tiếng Trung (Phổ thông)": {"sr": "zh-CN", "iso": "zh-CN"},
+    "Tiếng Anh (Mỹ/Anh)": {"sr": "en-US", "iso": "en"},
+    "Tiếng Nhật": {"sr": "ja-JP", "iso": "ja"},
+    "Tiếng Hàn": {"sr": "ko-KR", "iso": "ko"},
+    "Tiếng Việt": {"sr": "vi-VN", "iso": "vi"},
+    "Tiếng Pháp": {"sr": "fr-FR", "iso": "fr"}
 }
 
 TARGET_VOICES = {
-    "Tiếng Việt - Nữ miền Nam (Hoài My)": {"code": "vi", "mm": "vi-VN", "voice": "vi-VN-HoaiMyNeural"},
-    "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"code": "vi", "mm": "vi-VN", "voice": "vi-VN-NamMinhNeural"},
-    "Tiếng Anh - Nữ (Jenny)": {"code": "en", "mm": "en-US", "voice": "en-US-JennyNeural"},
-    "Tiếng Anh - Nam (Guy)": {"code": "en", "mm": "en-US", "voice": "en-US-GuyNeural"},
-    "Tiếng Trung - Nữ (Xiaoxiao)": {"code": "zh-CN", "mm": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
-    "Tiếng Nhật - Nữ (Nanami)": {"code": "ja", "mm": "ja-JP", "voice": "ja-JP-NanamiNeural"},
-    "Tiếng Hàn - Nữ (SunHi)": {"code": "ko", "mm": "ko-KR", "voice": "ko-KR-SunHiNeural"}
+    "Tiếng Việt - Nữ miền Nam (Hoài My)": {"iso": "vi", "voice": "vi-VN-HoaiMyNeural"},
+    "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"iso": "vi", "voice": "vi-VN-NamMinhNeural"},
+    "Tiếng Anh - Nữ (Jenny)": {"iso": "en", "voice": "en-US-JennyNeural"},
+    "Tiếng Anh - Nam (Guy)": {"iso": "en", "voice": "en-US-GuyNeural"},
+    "Tiếng Trung - Nữ (Xiaoxiao)": {"iso": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
+    "Tiếng Nhật - Nữ (Nanami)": {"iso": "ja", "voice": "ja-JP-NanamiNeural"},
+    "Tiếng Hàn - Nữ (SunHi)": {"iso": "ko", "voice": "ko-KR-SunHiNeural"}
 }
 
-# Hàm dịch thông minh: Ưu tiên Google, nếu IP server bị chặn thì tự động dùng MyMemory
-def smart_translate(text, target_code, src_mm="autodetect", target_mm="vi-VN"):
-    try:
-        return GoogleTranslator(source="auto", target=target_code).translate(text)
-    except Exception:
-        return MyMemoryTranslator(source=src_mm, target=target_mm).translate(text)
+# Hàm dịch trực tiếp qua API MyMemory (Không bao giờ bị Google chặn IP)
+def translate_api(text, src_iso, target_iso):
+    if src_iso == target_iso:
+        return text
+    encoded_text = urllib.parse.quote(text)
+    url = f"https://translated.net{encoded_text}&langpair={src_iso}|{target_iso}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        data = json.loads(response.read().decode("utf-8"))
+        return data["responseData"]["translatedText"]
 
 async def _tts_async(text, voice, out_file):
     communicate = edge_tts.Communicate(text, voice)
@@ -81,14 +87,9 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         except sr.RequestError as e:
             return None, f"⚠️ Lỗi kết nối dịch vụ nhận diện giọng nói: {e}"
 
-        # 3. Dịch văn bản (Tự động chống chặn IP)
+        # 3. Dịch văn bản sang ngôn ngữ đích
         target_info = TARGET_VOICES[target_voice_label]
-        trans_text = smart_translate(
-            orig_text,
-            target_code=target_info["code"],
-            src_mm=src_info["mm"],
-            target_mm=target_info["mm"]
-        )
+        trans_text = translate_api(orig_text, src_info["iso"], target_info["iso"])
 
         # 4. Tạo giọng đọc AI
         generate_tts(trans_text, target_info["voice"], tts_path)
@@ -131,20 +132,15 @@ def translate_text(text, src_lang, target_lang):
     if not text or not text.strip():
         return "⚠️ Vui lòng nhập văn bản cần dịch!"
     try:
-        lang_map = {
-            "Tiếng Việt": {"code": "vi", "mm": "vi-VN"},
-            "Tiếng Anh": {"code": "en", "mm": "en-US"},
-            "Tiếng Trung": {"code": "zh-CN", "mm": "zh-CN"},
-            "Tiếng Nhật": {"code": "ja", "mm": "ja-JP"},
-            "Tiếng Hàn": {"code": "ko", "mm": "ko-KR"},
-            "Tiếng Pháp": {"code": "fr", "mm": "fr-FR"}
+        iso_map = {
+            "Tiếng Việt": "vi",
+            "Tiếng Anh": "en",
+            "Tiếng Trung": "zh-CN",
+            "Tiếng Nhật": "ja",
+            "Tiếng Hàn": "ko",
+            "Tiếng Pháp": "fr"
         }
-        return smart_translate(
-            text,
-            target_code=lang_map[target_lang]["code"],
-            src_mm=lang_map[src_lang]["mm"],
-            target_mm=lang_map[target_lang]["mm"]
-        )
+        return translate_api(text, iso_map[src_lang], iso_map[target_lang])
     except Exception as e:
         return f"❌ Lỗi dịch văn bản: {str(e)}"
 
