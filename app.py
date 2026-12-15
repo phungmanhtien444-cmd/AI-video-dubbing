@@ -31,12 +31,12 @@ TARGET_VOICES = {
     "Tiếng Hàn - Nữ (SunHi)": {"iso": "ko", "voice": "ko-KR-SunHiNeural"}
 }
 
-# Hàm dịch trực tiếp qua API MyMemory (Không bao giờ bị Google chặn IP)
+# Hàm dịch chuẩn UTF-8 cho chữ tượng hình (Trung, Nhật, Hàn) và tiếng Việt
 def translate_api(text, src_iso, target_iso):
     if src_iso == target_iso:
         return text
-    encoded_text = urllib.parse.quote(text)
-    url = f"https://translated.net{encoded_text}&langpair={src_iso}|{target_iso}"
+    query = urllib.parse.urlencode({"q": text.encode("utf-8"), "langpair": f"{src_iso}|{target_iso}"})
+    url = f"https://translated.net?{query}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as response:
         data = json.loads(response.read().decode("utf-8"))
