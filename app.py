@@ -1,6 +1,6 @@
 import gradio as gr
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
+from deep_translator import GoogleTranslator, MyMemoryTranslator
 import edge_tts
 import imageio_ffmpeg
 import subprocess
@@ -11,22 +11,30 @@ import uuid
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
 SOURCE_LANGS = {
-    "Tiếng Trung (Phổ thông)": "zh-CN",
-    "Tiếng Anh (Mỹ/Anh)": "en-US",
-    "Tiếng Nhật": "ja-JP",
-    "Tiếng Hàn": "ko-KR",
-    "Tiếng Việt": "vi-VN",
-    "Tiếng Pháp": "fr-FR"
+    "Tiếng Trung (Phổ thông)": {"sr": "zh-CN", "mm": "zh-CN"},
+    "Tiếng Anh (Mỹ/Anh)": {"sr": "en-US", "mm": "en-US"},
+    "Tiếng Nhật": {"sr": "ja-JP", "mm": "ja-JP"},
+    "Tiếng Hàn": {"sr": "ko-KR", "mm": "ko-KR"},
+    "Tiếng Việt": {"sr": "vi-VN", "mm": "vi-VN"},
+    "Tiếng Pháp": {"sr": "fr-FR", "mm": "fr-FR"}
 }
 
 TARGET_VOICES = {
-    "Tiếng Việt - Nữ miền Nam (Hoài My)": {"code": "vi", "voice": "vi-VN-HoaiMyNeural"},
-    "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"code": "vi", "voice": "vi-VN-NamMinhNeural"},
-    "Tiếng Anh - Nữ (Jenny)": {"code": "en", "voice": "en-US-JennyNeural"},
-    "Tiếng Trung - Nữ (Xiaoxiao)": {"code": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
-    "Tiếng Nhật - Nữ (Nanami)": {"code": "ja", "voice": "ja-JP-NanamiNeural"},
-    "Tiếng Hàn - Nữ (SunHi)": {"code": "ko", "voice": "ko-KR-SunHiNeural"}
+    "Tiếng Việt - Nữ miền Nam (Hoài My)": {"code": "vi", "mm": "vi-VN", "voice": "vi-VN-HoaiMyNeural"},
+    "Tiếng Việt - Nam miền Bắc (Nam Minh)": {"code": "vi", "mm": "vi-VN", "voice": "vi-VN-NamMinhNeural"},
+    "Tiếng Anh - Nữ (Jenny)": {"code": "en", "mm": "en-US", "voice": "en-US-JennyNeural"},
+    "Tiếng Anh - Nam (Guy)": {"code": "en", "mm": "en-US", "voice": "en-US-GuyNeural"},
+    "Tiếng Trung - Nữ (Xiaoxiao)": {"code": "zh-CN", "mm": "zh-CN", "voice": "zh-CN-XiaoxiaoNeural"},
+    "Tiếng Nhật - Nữ (Nanami)": {"code": "ja", "mm": "ja-JP", "voice": "ja-JP-NanamiNeural"},
+    "Tiếng Hàn - Nữ (SunHi)": {"code": "ko", "mm": "ko-KR", "voice": "ko-KR-SunHiNeural"}
 }
+
+# Hàm dịch thông minh: Ưu tiên Google, nếu IP server bị chặn thì tự động dùng MyMemory
+def smart_translate(text, target_code, src_mm="autodetect", target_mm="vi-VN"):
+    try:
+        return GoogleTranslator(source="auto", target=target_code).translate(text)
+    except Exception:
+        return MyMemoryTranslator(source=src_mm, target=target_mm).translate(text)
 
 async def _tts_async(text, voice, out_file):
     communicate = edge_tts.Communicate(text, voice)
@@ -65,17 +73,22 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         with sr.AudioFile(wav_path) as source:
             audio_data = recognizer.record(source)
 
-        src_code = SOURCE_LANGS[src_lang_label]
+        src_info = SOURCE_LANGS[src_lang_label]
         try:
-            orig_text = recognizer.recognize_google(audio_data, language=src_code)
+            orig_text = recognizer.recognize_google(audio_data, language=src_info["sr"])
         except sr.UnknownValueError:
             return None, "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
         except sr.RequestError as e:
             return None, f"⚠️ Lỗi kết nối dịch vụ nhận diện giọng nói: {e}"
 
-        # 3. Dịch văn bản
+        # 3. Dịch văn bản (Tự động chống chặn IP)
         target_info = TARGET_VOICES[target_voice_label]
-        trans_text = GoogleTranslator(source="auto", target=target_info["code"]).translate(orig_text)
+        trans_text = smart_translate(
+            orig_text,
+            target_code=target_info["code"],
+            src_mm=src_info["mm"],
+            target_mm=target_info["mm"]
+        )
 
         # 4. Tạo giọng đọc AI
         generate_tts(trans_text, target_info["voice"], tts_path)
@@ -114,19 +127,24 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
                 except:
                     pass
 
-def translate_text(text, target_lang):
+def translate_text(text, src_lang, target_lang):
     if not text or not text.strip():
         return "⚠️ Vui lòng nhập văn bản cần dịch!"
     try:
         lang_map = {
-            "Tiếng Việt": "vi",
-            "Tiếng Anh": "en",
-            "Tiếng Trung": "zh-CN",
-            "Tiếng Nhật": "ja",
-            "Tiếng Hàn": "ko",
-            "Tiếng Pháp": "fr"
+            "Tiếng Việt": {"code": "vi", "mm": "vi-VN"},
+            "Tiếng Anh": {"code": "en", "mm": "en-US"},
+            "Tiếng Trung": {"code": "zh-CN", "mm": "zh-CN"},
+            "Tiếng Nhật": {"code": "ja", "mm": "ja-JP"},
+            "Tiếng Hàn": {"code": "ko", "mm": "ko-KR"},
+            "Tiếng Pháp": {"code": "fr", "mm": "fr-FR"}
         }
-        return GoogleTranslator(source="auto", target=lang_map[target_lang]).translate(text)
+        return smart_translate(
+            text,
+            target_code=lang_map[target_lang]["code"],
+            src_mm=lang_map[src_lang]["mm"],
+            target_mm=lang_map[target_lang]["mm"]
+        )
     except Exception as e:
         return f"❌ Lỗi dịch văn bản: {str(e)}"
 
@@ -174,11 +192,17 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
                         lines=7,
                         placeholder="Dán đoạn văn bản tiếng Trung, Anh, Nhật, Hàn... vào đây"
                     )
-                    lang_dd = gr.Dropdown(
-                        choices=["Tiếng Việt", "Tiếng Anh", "Tiếng Trung", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
-                        value="Tiếng Việt",
-                        label="Dịch sang ngôn ngữ"
-                    )
+                    with gr.Row():
+                        src_txt_dd = gr.Dropdown(
+                            choices=["Tiếng Trung", "Tiếng Anh", "Tiếng Việt", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
+                            value="Tiếng Trung",
+                            label="Ngôn ngữ gốc"
+                        )
+                        lang_dd = gr.Dropdown(
+                            choices=["Tiếng Việt", "Tiếng Anh", "Tiếng Trung", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
+                            value="Tiếng Việt",
+                            label="Dịch sang ngôn ngữ"
+                        )
                     btn_txt = gr.Button("✨ Dịch Văn Bản", variant="primary")
 
                 with gr.Column():
@@ -186,7 +210,7 @@ with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
 
             btn_txt.click(
                 fn=translate_text,
-                inputs=[txt_in, lang_dd],
+                inputs=[txt_in, src_txt_dd, lang_dd],
                 outputs=txt_res
             )
 
