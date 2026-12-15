@@ -1,5 +1,6 @@
 import gradio as gr
 import speech_recognition as sr
+from deep_translator import GoogleTranslator
 import edge_tts
 import imageio_ffmpeg
 import subprocess
@@ -31,16 +32,29 @@ TARGET_VOICES = {
     "Tiếng Hàn - Nữ (SunHi)": {"iso": "ko", "voice": "ko-KR-SunHiNeural"}
 }
 
-# Hàm dịch chuẩn UTF-8 cho chữ tượng hình (Trung, Nhật, Hàn) và tiếng Việt
-def translate_api(text, src_iso, target_iso):
-    if src_iso == target_iso:
+def translate_safe(text, src_iso, target_iso):
+    if not text or src_iso == target_iso:
         return text
-    query = urllib.parse.urlencode({"q": text.encode("utf-8"), "langpair": f"{src_iso}|{target_iso}"})
-    url = f"https://translated.net?{query}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as response:
-        data = json.loads(response.read().decode("utf-8"))
-        return data["responseData"]["translatedText"]
+
+    # Cách 1: Gọi trực tiếp API MyMemory (Không bị chặn IP Render)
+    try:
+        query = urllib.parse.urlencode({
+            "q": text.encode("utf-8"),
+            "langpair": f"{src_iso}|{target_iso}"
+        })
+        api_url = "https://" + "api.mymemory.translated.net/get?" + query
+        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            data = json.loads(raw)
+            result = data.get("responseData", {}).get("translatedText", "")
+            if result and "MYMEMORY WARNING" not in result.upper():
+                return result
+    except Exception:
+        pass
+
+    # Cách 2: Dự phòng bằng GoogleTranslator
+    return GoogleTranslator(source="auto", target=target_iso).translate(text)
 
 async def _tts_async(text, voice, out_file):
     communicate = edge_tts.Communicate(text, voice)
@@ -85,11 +99,11 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
         except sr.UnknownValueError:
             return None, "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
         except sr.RequestError as e:
-            return None, f"⚠️ Lỗi kết nối dịch vụ nhận diện giọng nói: {e}"
+            return None, f"⚠️ Lỗi kết nối nhận diện giọng nói: {e}"
 
         # 3. Dịch văn bản sang ngôn ngữ đích
         target_info = TARGET_VOICES[target_voice_label]
-        trans_text = translate_api(orig_text, src_info["iso"], target_info["iso"])
+        trans_text = translate_safe(orig_text, src_info["iso"], target_info["iso"])
 
         # 4. Tạo giọng đọc AI
         generate_tts(trans_text, target_info["voice"], tts_path)
@@ -125,7 +139,7 @@ def process_video(video_path, src_lang_label, target_voice_label, keep_bgm):
             if os.path.exists(temp_f):
                 try:
                     os.remove(temp_f)
-                except:
+                except Exception:
                     pass
 
 def translate_text(text, src_lang, target_lang):
@@ -140,7 +154,7 @@ def translate_text(text, src_lang, target_lang):
             "Tiếng Hàn": "ko",
             "Tiếng Pháp": "fr"
         }
-        return translate_api(text, iso_map[src_lang], iso_map[target_lang])
+        return translate_safe(text, iso_map[src_lang], iso_map[target_lang])
     except Exception as e:
         return f"❌ Lỗi dịch văn bản: {str(e)}"
 
