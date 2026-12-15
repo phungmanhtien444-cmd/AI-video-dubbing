@@ -2,6 +2,7 @@ import streamlit as st
 import subprocess
 import asyncio
 import edge_tts
+import imageio_ffmpeg
 from faster_whisper import WhisperModel
 from deep_translator import GoogleTranslator
 
@@ -45,10 +46,11 @@ with col2:
             voice = "vi-VN-HoaiMyNeural" if giong_doc == "Nữ (Hoài My)" else "vi-VN-NamMinhNeural"
             asyncio.run(tao_giong_doc(loi_thoai_dich, voice, "giong_doc_ai.mp3"))
 
-            # 4. Ghép vào video
+            # 4. Ghép vào video bằng đường dẫn ffmpeg chuẩn
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             video_ket_qua = "video_da_long_tieng.mp4"
             lenh_ghep = [
-                "ffmpeg", "-y", "-i", "input_video.mp4", "-i", "giong_doc_ai.mp3",
+                ffmpeg_exe, "-y", "-i", "input_video.mp4", "-i", "giong_doc_ai.mp3",
                 "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", video_ket_qua
             ]
             subprocess.run(lenh_ghep, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
