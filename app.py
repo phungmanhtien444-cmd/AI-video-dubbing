@@ -1,8 +1,7 @@
 import streamlit as st
-import subprocess, asyncio, wave, edge_tts, imageio_ffmpeg
+import subprocess, asyncio, wave, edge_tts, imageio_ffmpeg, requests
 import numpy as np
 from faster_whisper import WhisperModel
-from deep_translator import MyMemoryTranslator
 
 st.set_page_config(page_title="AI Video Dubbing", layout="wide")
 st.title("🎬 AI Dịch & Lồng Tiếng Video Tự Động")
@@ -20,10 +19,15 @@ def r_wav(p):
     with wave.open(p, "rb") as w:
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
+def dich_ai(text, sl):
+    url = "https://googleapis.com"
+    r = requests.get(url, params={"client": "gtx", "sl": sl, "tl": "vi", "dt": "t", "q": text}, timeout=10)
+    return "".join([i[0] for i in r.json()[0]])
+
 c1, c2 = st.columns(2)
 with c1:
     up = st.file_uploader("1. Tải video (MP4, MOV, AVI)", type=["mp4", "mov", "avi"])
-    lg = st.selectbox("Ngôn ngữ gốc:", ["zh-CN (Trung)", "en-US (Anh)", "ja-JP (Nhật)", "ko-KR (Hàn)"])
+    lg = st.selectbox("Ngôn ngữ gốc:", ["zh-CN (Trung)", "en (Anh)", "ja (Nhật)", "ko (Hàn)", "auto (Tự động)"])
     vo = st.radio("Giọng đọc:", ["Nữ (Hoài My)", "Nam (Nam Minh)"])
     go = st.button("🚀 Dịch & Lồng tiếng", type="primary", use_container_width=True)
 
@@ -35,7 +39,7 @@ with c2:
             ff = imageio_ffmpeg.get_ffmpeg_exe()
             subprocess.run([ff, "-y", "-i", "in.mp4", "-ar", "16000", "-ac", "1", "a.wav"], capture_output=True)
             txt = " ".join([s.text for s in m.transcribe(r_wav("a.wav"))[0]])
-            vi = MyMemoryTranslator(source=lg.split()[0], target='vi-VN').translate(txt)
+            vi = dich_ai(txt, lg.split()[0])
             v = "vi-VN-HoaiMyNeural" if "Nữ" in vo else "vi-VN-NamMinhNeural"
             asyncio.run(tts(vi, v, "out.mp3"))
             subprocess.run([ff, "-y", "-i", "in.mp4", "-i", "out.mp3", "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", "out.mp4"], capture_output=True)
