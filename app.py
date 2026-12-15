@@ -7,7 +7,6 @@ from faster_whisper import WhisperModel
 from deep_translator import GoogleTranslator
 
 st.set_page_config(page_title="AI Video Dubbing", page_icon="🎬", layout="wide")
-
 st.title("🎬 AI Video Dubbing – Dịch thuật & Lồng tiếng Tự động")
 st.caption("Đồ án môn học AI Project – Sử dụng Pretrained Models (Whisper & Edge-TTS)")
 
@@ -34,27 +33,16 @@ with col2:
         with st.spinner("AI đang nghe, dịch và lồng tiếng cho video... Vui lòng đợi 15-30 giây..."):
             with open("input_video.mp4", "wb") as f:
                 f.write(uploaded_file.read())
-
-            # 1. Nghe lời thoại
-            segments, _ = whisper_model.transcribe("input_video.mp4")
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            subprocess.run([ffmpeg_exe, "-y", "-i", "input_video.mp4", "-ar", "16000", "-ac", "1", "audio_goc.wav"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            segments, _ = whisper_model.transcribe("audio_goc.wav")
             loi_thoai_goc = " ".join([seg.text for seg in segments])
-
-            # 2. Dịch sang tiếng Việt
             loi_thoai_dich = GoogleTranslator(source='auto', target='vi').translate(loi_thoai_goc)
-
-            # 3. Đọc giọng tiếng Việt
             voice = "vi-VN-HoaiMyNeural" if giong_doc == "Nữ (Hoài My)" else "vi-VN-NamMinhNeural"
             asyncio.run(tao_giong_doc(loi_thoai_dich, voice, "giong_doc_ai.mp3"))
-
-            # 4. Ghép vào video bằng đường dẫn ffmpeg chuẩn
-            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             video_ket_qua = "video_da_long_tieng.mp4"
-            lenh_ghep = [
-                ffmpeg_exe, "-y", "-i", "input_video.mp4", "-i", "giong_doc_ai.mp3",
-                "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", video_ket_qua
-            ]
+            lenh_ghep = [ffmpeg_exe, "-y", "-i", "input_video.mp4", "-i", "giong_doc_ai.mp3", "-c:v", "copy", "-map", "0:v:0", "-map", "1:a:0", "-shortest", video_ket_qua]
             subprocess.run(lenh_ghep, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
             st.success("Hoàn thành!")
             st.video(video_ket_qua)
             st.text_area("Lời thoại gốc AI nhận diện:", loi_thoai_goc, height=100)
