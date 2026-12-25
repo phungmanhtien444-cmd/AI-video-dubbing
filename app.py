@@ -3,10 +3,10 @@ import streamlit.components.v1 as components
 import os
 import asyncio
 import tempfile
+import subprocess
 import speech_recognition as sr
 from deep_translator import GoogleTranslator, MyMemoryTranslator
 import edge_tts
-from moviepy.editor import VideoFileClip, AudioFileClip
 
 st.set_page_config(
     page_title="AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động",
@@ -105,20 +105,24 @@ with col_main:
 
             try:
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    status_text.info("Bước 1/4: Đang tách âm thanh từ video...")
+                    status_text.info("Bước 1/4: Đang tách âm thanh siêu tốc bằng FFmpeg...")
                     input_video_path = os.path.join(tmpdir, "input.mp4")
                     extracted_audio_path = os.path.join(tmpdir, "extracted.wav")
 
                     with open(input_video_path, "wb") as f:
                         f.write(uploaded_file.getvalue())
 
-                    video_clip = VideoFileClip(input_video_path)
-                    if video_clip.audio is None:
-                        video_clip.close()
+                    # Tách âm thanh bằng FFmpeg (tốn cực ít RAM)
+                    cmd_extract = [
+                        "ffmpeg", "-y", "-i", input_video_path,
+                        "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                        extracted_audio_path
+                    ]
+                    subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                    if not os.path.exists(extracted_audio_path):
                         st.error("Video này không có âm thanh gốc để dịch!")
                         st.stop()
-
-                    video_clip.audio.write_audiofile(extracted_audio_path, fps=16000, nbytes=2, codec="pcm_s16le", logger=None)
                     progress_bar.progress(25)
 
                     status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
@@ -128,7 +132,6 @@ with col_main:
                         try:
                             full_text = recognizer.recognize_google(audio_data, language=source_lang[1])
                         except sr.UnknownValueError:
-                            video_clip.close()
                             st.error("AI không nghe rõ lời thoại trong video (có thể do nhạc nền quá to hoặc chọn sai ngôn ngữ gốc).")
                             st.stop()
                     progress_bar.progress(50)
@@ -137,21 +140,18 @@ with col_main:
                     translated_text = smart_translate(full_text, source_lang[1], target_lang[1])
                     progress_bar.progress(75)
 
-                    status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và xuất video...")
+                    status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và ghép vào video...")
                     dub_audio_path = os.path.join(tmpdir, "dub.mp3")
+                    output_video_path = os.path.join(tmpdir, "output_dubbed.mp4")
                     asyncio.run(generate_voice(translated_text, voice_choice[1], dub_audio_path))
 
-                    audio_clip = AudioFileClip(dub_audio_path)
-                    if audio_clip.duration > video_clip.duration:
-                        audio_clip = audio_clip.subclip(0, video_clip.duration)
-
-                    final_video = video_clip.set_audio(audio_clip)
-                    output_video_path = os.path.join(tmpdir, "output_dubbed.mp4")
-                    final_video.write_videofile(output_video_path, codec="libx264", audio_codec="aac", logger=None)
-
-                    video_clip.close()
-                    audio_clip.close()
-                    final_video.close()
+                    # Ghép tiếng mới vào video bằng FFmpeg (-c:v copy giữ nguyên video gốc, không ngốn RAM)
+                    cmd_merge = [
+                        "ffmpeg", "-y", "-i", input_video_path, "-i", dub_audio_path,
+                        "-c:v", "copy", "-c:a", "aac", "-map", "0:v:0", "-map", "1:a:0",
+                        "-shortest", output_video_path
+                    ]
+                    subprocess.run(cmd_merge, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
                     with open(output_video_path, "rb") as f:
                         st.session_state.result_video = f.read()
