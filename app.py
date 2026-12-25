@@ -1,252 +1,233 @@
-import gradio as gr
-import speech_recognition as sr
-import edge_tts
-import imageio_ffmpeg
-import subprocess
-import asyncio
+import streamlit as st
+import streamlit.components.v1 as components
 import os
-import uuid
+import asyncio
+import tempfile
+from faster_whisper import WhisperModel
+from deep_translator import GoogleTranslator
+import edge_tts
+from moviepy.editor import VideoFileClip, AudioFileClip
 
-FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
+# Cấu hình trang web chuẩn SEO & Mobile
+st.set_page_config(
+    page_title="AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động",
+    page_icon="🎙️",
+    layout="wide"
+)
 
-SOURCE_LANGS = {
-    "Tiếng Trung (Phổ thông)": "zh-CN",
-    "Tiếng Anh (Mỹ/Anh)": "en-US",
-    "Tiếng Nhật": "ja-JP",
-    "Tiếng Hàn": "ko-KR",
-    "Tiếng Việt": "vi-VN",
-    "Tiếng Pháp": "fr-FR"
-}
+# CSS làm đẹp giao diện, ẩn menu thừa của Streamlit và tạo khung VIP
+st.markdown("""
+<style>
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    .main-header {
+        text-align: center;
+        padding: 1.5rem 0;
+        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+        color: white;
+        border-radius: 12px;
+        margin-bottom: 1.5rem;
+    }
+    .ad-box {
+        background-color: #f1f5f9;
+        border: 2px dashed #94a3b8;
+        border-radius: 8px;
+        padding: 15px;
+        text-align: center;
+        color: #475569;
+        font-size: 14px;
+        margin: 15px 0;
+    }
+    .vip-card {
+        background: #fffbeb;
+        border: 2px solid #f59e0b;
+        border-radius: 12px;
+        padding: 20px;
+    }
+    .free-card {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
+        padding: 20px;
+    }
+</style>
+""", unsafe_allow_html=True)
 
-TARGET_VOICES = {
-    "Tiếng Việt - Nữ miền Nam (Hoài My)": "vi-VN-HoaiMyNeural",
-    "Tiếng Việt - Nam miền Bắc (Nam Minh)": "vi-VN-NamMinhNeural",
-    "Tiếng Anh - Nữ (Jenny)": "en-US-JennyNeural",
-    "Tiếng Anh - Nam (Guy)": "en-US-GuyNeural",
-    "Tiếng Trung - Nữ (Xiaoxiao)": "zh-CN-XiaoxiaoNeural",
-    "Tiếng Nhật - Nữ (Nanami)": "ja-JP-NanamiNeural",
-    "Tiếng Hàn - Nữ (SunHi)": "ko-KR-SunHiNeural"
-}
+# --- TIÊU ĐỀ TRANG WEB ---
+st.markdown("""
+<div class="main-header">
+    <h1>🎙️ AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động</h1>
+    <p>Chuyển đổi ngôn ngữ video sang Tiếng Việt tự nhiên chỉ trong 1 click - Miễn phí 100%</p>
+</div>
+""", unsafe_allow_html=True)
 
-# Bước 1: Tách âm thanh và nhận diện giọng nói trên Server
-def step1_recognize(video_path, src_lang_label):
-    if not video_path:
-        return "", "⚠️ Vui lòng tải video lên trước!"
+# --- VỊ TRÍ QUẢNG CÁO 1: BANNER TRÊN CÙNG ---
+st.markdown('<div class="ad-box">📢 [VỊ TRÍ ĐẶT MÃ QUẢNG CÁO NGANG 728x90 - Dán mã Adsterra / Google AdSense vào đây]</div>', unsafe_allow_html=True)
 
-    job_id = str(uuid.uuid4())[:8]
-    wav_path = f"/tmp/audio_{job_id}.wav"
+# --- BỐ CỤC CHÍNH ---
+col_left, col_main, col_right = st.columns([1, 2.5, 1])
 
-    try:
-        cmd_extract = [
-            FFMPEG_BIN, "-y", "-i", video_path,
-            "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_path
-        ]
-        subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+with col_left:
+    st.markdown('<div class="ad-box" style="height: 450px; display: flex; align-items: center; justify-content: center;">📢 [QUẢNG CÁO DỌC TRÁI<br>160x600]</div>', unsafe_allow_html=True)
 
-        if not os.path.exists(wav_path) or os.path.getsize(wav_path) < 1000:
-            return "", "⚠️ Video này không có âm thanh hoặc âm thanh quá ngắn!"
+with col_right:
+    st.markdown('<div class="ad-box" style="height: 450px; display: flex; align-items: center; justify-content: center;">📢 [QUẢNG CÁO DỌC PHẢI<br>160x600]</div>', unsafe_allow_html=True)
 
-        recognizer = sr.Recognizer()
-        with sr.AudioFile(wav_path) as source:
-            audio_data = recognizer.record(source)
-
-        src_code = SOURCE_LANGS[src_lang_label]
-        orig_text = recognizer.recognize_google(audio_data, language=src_code)
-        return orig_text, f"🗣️ Đã nhận diện: {orig_text}"
-
-    except sr.UnknownValueError:
-        return "", "⚠️ AI không nghe rõ lời thoại trong video. Hãy thử video có giọng nói rõ hơn!"
-    except Exception as e:
-        return "", f"❌ Lỗi nhận diện giọng nói: {str(e)}"
-    finally:
-        if os.path.exists(wav_path):
-            try:
-                os.remove(wav_path)
-            except Exception:
-                pass
-
-async def _tts_async(text, voice, out_file):
+# Hàm tạo giọng đọc AI bằng Edge-TTS
+async def generate_voice(text, voice, output_audio):
     communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(out_file)
+    await communicate.save(output_audio)
 
-def generate_tts(text, voice, out_file):
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        loop.run_until_complete(_tts_async(text, voice, out_file))
-    finally:
-        loop.close()
+# Tải mô hình Whisper bản nhẹ (tiny) để không tràn RAM miễn phí của Render
+@st.cache_resource
+def load_whisper():
+    return WhisperModel("tiny", device="cpu", compute_type="int8")
 
-# Bước 3: Lồng tiếng và ghép video từ bản dịch đã có
-def step3_dub_video(video_path, orig_text, trans_text, status_msg, target_voice_label, keep_bgm):
-    if not orig_text or not orig_text.strip():
-        return None, status_msg
-    if not trans_text or not trans_text.strip():
-        return None, status_msg
+with col_main:
+    st.subheader("📤 Tải video của bạn lên")
+    uploaded_file = st.file_uploader("Chọn file video (MP4, MOV, AVI - Khuyên dùng dưới 60 giây để xử lý nhanh)", type=["mp4", "mov", "avi"])
 
-    job_id = str(uuid.uuid4())[:8]
-    tts_path = f"/tmp/tts_{job_id}.mp3"
-    out_video = f"/tmp/out_{job_id}.mp4"
-
-    try:
-        voice_name = TARGET_VOICES[target_voice_label]
-        generate_tts(trans_text, voice_name, tts_path)
-
-        if keep_bgm:
-            cmd_merge = [
-                FFMPEG_BIN, "-y", "-i", video_path, "-i", tts_path,
-                "-filter_complex", "[0:a]volume=0.15[a0];[1:a]volume=1.2[a1];[a0][a1]amix=inputs=2:duration=first[aout]",
-                "-map", "0:v", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", out_video
-            ]
-        else:
-            cmd_merge = [
-                FFMPEG_BIN, "-y", "-i", video_path, "-i", tts_path,
-                "-map", "0:v", "-map", "1:a",
-                "-c:v", "copy", "-c:a", "aac", out_video
-            ]
-
-        subprocess.run(cmd_merge, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-
-        result_text = (
-            f"🗣️ LỜI THOẠI GỐC:\n{orig_text}\n\n"
-            f"✅ BẢN DỊCH LỒNG TIẾNG ({target_voice_label}):\n{trans_text}"
+    c1, c2 = st.columns(2)
+    with c1:
+        target_lang = st.selectbox(
+            "Dịch sang ngôn ngữ:",
+            options=[("Tiếng Việt", "vi"), ("Tiếng Anh (English)", "en"), ("Tiếng Trung", "zh-CN"), ("Tiếng Hàn", "ko")],
+            format_func=lambda x: x[0]
         )
-        return out_video, result_text
+    with c2:
+        voice_choice = st.selectbox(
+            "Chọn giọng đọc AI:",
+            options=[
+                ("Nữ Tiếng Việt (Hoài My - Tự nhiên)", "vi-VN-HoaiMyNeural"),
+                ("Nam Tiếng Việt (Nam Minh - Trầm ấm)", "vi-VN-NamMinhNeural"),
+                ("Nữ Tiếng Anh (Jenny)", "en-US-JennyNeural"),
+                ("Nam Tiếng Anh (Guy)", "en-US-GuyNeural")
+            ],
+            format_func=lambda x: x[0]
+        )
 
-    except Exception as e:
-        return None, f"❌ Lỗi ghép video: {str(e)}"
-    finally:
-        if os.path.exists(tts_path):
+    # Nút bấm xử lý
+    if uploaded_file is not None:
+        if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
+            # VỊ TRÍ QUẢNG CÁO 2: HIỂN THỊ TRONG LÚC NGƯỜI DÙNG CHỜ XỬ LÝ (TỶ LỆ XEM CAO NHẤT)
+            st.markdown('<div class="ad-box">⏳ <b>Đang xử lý video bằng AI...</b><br>📢 [Vị trí đặt Quảng Cáo 300x250 khi người dùng chờ đợi]</div>', unsafe_allow_html=True)
+
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+
             try:
-                os.remove(tts_path)
-            except Exception:
-                pass
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    # 1. Lưu video tạm
+                    status_text.info("Bước 1/4: Đang đọc dữ liệu video...")
+                    input_video_path = os.path.join(tmpdir, "input.mp4")
+                    with open(input_video_path, "wb") as f:
+                        f.write(uploaded_file.read())
+                    progress_bar.progress(20)
 
-# Bước 2: Dịch trực tiếp trên trình duyệt của người dùng (Dùng IP mạng của bạn, không bao giờ bị chặn)
-JS_TRANSLATE_VIDEO = """
-async (orig_text, status_msg, target_voice_label) => {
-    if (!orig_text || orig_text.trim() === "") {
-        return ["", status_msg];
-    }
-    let tl = "vi";
-    if (target_voice_label.includes("Tiếng Anh")) tl = "en";
-    else if (target_voice_label.includes("Tiếng Trung")) tl = "zh-CN";
-    else if (target_voice_label.includes("Tiếng Nhật")) tl = "ja";
-    else if (target_voice_label.includes("Tiếng Hàn")) tl = "ko";
+                    # 2. Tách âm thanh và nhận diện giọng nói
+                    status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
+                    model = load_whisper()
+                    segments, _ = model.transcribe(input_video_path)
+                    full_text = " ".join([seg.text for seg in segments]).strip()
 
-    try {
-        const domain = "translate.googleapis" + ".com";
-        const endpoint = "/translate_a/single?client=gtx&sl=auto&tl=" + tl + "&dt=t&q=";
-        const fullUrl = "https://" + domain + endpoint + encodeURIComponent(orig_text);
-        const res = await fetch(fullUrl);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
-        const translated = data[0].map(item => item[0]).join("");
-        return [translated, "✅ Đã dịch xong! Đang tạo giọng đọc AI..."];
-    } catch (e) {
-        return ["", "❌ Lỗi dịch trên trình duyệt: " + e.message];
-    }
-}
-"""
+                    if not full_text:
+                        st.error("Không tìm thấy giọng nói rõ ràng trong video này. Vui lòng thử video khác!")
+                        st.stop()
+                    progress_bar.progress(50)
 
-JS_TRANSLATE_TEXT = """
-async (text, target_lang) => {
-    if (!text || text.trim() === "") {
-        return "⚠️ Vui lòng nhập văn bản cần dịch!";
-    }
-    const map = {
-        "Tiếng Việt": "vi", "Tiếng Anh": "en", "Tiếng Trung": "zh-CN",
-        "Tiếng Nhật": "ja", "Tiếng Hàn": "ko", "Tiếng Pháp": "fr"
-    };
-    const tl = map[target_lang] || "vi";
-    try {
-        const domain = "translate.googleapis" + ".com";
-        const endpoint = "/translate_a/single?client=gtx&sl=auto&tl=" + tl + "&dt=t&q=";
-        const fullUrl = "https://" + domain + endpoint + encodeURIComponent(text);
-        const res = await fetch(fullUrl);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
-        return data[0].map(item => item[0]).join("");
-    } catch (e) {
-        return "❌ Lỗi dịch văn bản: " + e.message;
-    }
-}
-"""
+                    # 3. Dịch văn bản
+                    status_text.info("Bước 3/4: Đang dịch nội dung sang ngôn ngữ bạn chọn...")
+                    translated_text = GoogleTranslator(source='auto', target=target_lang[1]).translate(full_text)
+                    progress_bar.progress(75)
 
-with gr.Blocks(title="AI Dịch & Lồng Tiếng Video") as demo:
-    gr.Markdown(
-        """
-        # 🎬 Ứng Dụng AI Tự Động Dịch & Lồng Tiếng Video Đa Ngôn Ngữ
-        *Đồ án Training-Free AI: Sử dụng mô hình Pretrained **Speech-to-Text** + **Neural Machine Translation** + **Microsoft Edge-TTS**.*
-        """
-    )
+                    # 4. Tạo giọng đọc AI & Ghép vào video
+                    status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và xuất video...")
+                    dub_audio_path = os.path.join(tmpdir, "dub.mp3")
+                    asyncio.run(generate_voice(translated_text, voice_choice[1], dub_audio_path))
 
-    with gr.Tabs():
-        with gr.TabItem("🎥 Dịch & Lồng Tiếng Video"):
-            with gr.Row():
-                with gr.Column(scale=1):
-                    vid_in = gr.Video(label="1. Tải video gốc lên (MP4, MOV - Khuyên dùng dưới 1 phút)")
-                    src_lang_dd = gr.Dropdown(
-                        choices=list(SOURCE_LANGS.keys()),
-                        value="Tiếng Trung (Phổ thông)",
-                        label="2. Ngôn ngữ nói trong video gốc"
-                    )
-                    target_voice_dd = gr.Dropdown(
-                        choices=list(TARGET_VOICES.keys()),
-                        value="Tiếng Việt - Nữ miền Nam (Hoài My)",
-                        label="3. Chọn ngôn ngữ & giọng đọc lồng tiếng"
-                    )
-                    bgm_chk = gr.Checkbox(value=True, label="Giữ lại nhạc nền gốc (giảm nhỏ tiếng nhân vật)")
-                    btn_vid = gr.Button("🚀 Bắt Đầu Dịch & Lồng Tiếng", variant="primary")
+                    video_clip = VideoFileClip(input_video_path)
+                    audio_clip = AudioFileClip(dub_audio_path)
 
-                with gr.Column(scale=1):
-                    vid_out = gr.Video(label="Kết quả: Video đã lồng tiếng")
-                    txt_out = gr.Textbox(label="Nội dung nhận diện & Bản dịch chi tiết", lines=8, interactive=False)
+                    # Cắt âm thanh nếu dài hơn video để tránh lỗi
+                    if audio_clip.duration > video_clip.duration:
+                        audio_clip = audio_clip.subclip(0, video_clip.duration)
 
-            hidden_orig = gr.Textbox(visible=False)
-            hidden_trans = gr.Textbox(visible=False)
+                    final_video = video_clip.set_audio(audio_clip)
+                    output_video_path = os.path.join(tmpdir, "output_dubbed.mp4")
+                    final_video.write_videofile(output_video_path, codec="libx264", audio_codec="aac", logger=None)
 
-            btn_vid.click(
-                fn=step1_recognize,
-                inputs=[vid_in, src_lang_dd],
-                outputs=[hidden_orig, txt_out]
-            ).then(
-                fn=None,
-                inputs=[hidden_orig, txt_out, target_voice_dd],
-                outputs=[hidden_trans, txt_out],
-                js=JS_TRANSLATE_VIDEO
-            ).then(
-                fn=step3_dub_video,
-                inputs=[vid_in, hidden_orig, hidden_trans, txt_out, target_voice_dd, bgm_chk],
-                outputs=[vid_out, txt_out]
-            )
+                    video_clip.close()
+                    audio_clip.close()
+                    final_video.close()
+                    progress_bar.progress(100)
+                    status_text.success("✅ Hoàn tất lồng tiếng video!")
 
-        with gr.TabItem("📝 Dịch Văn Bản Nhanh"):
-            with gr.Row():
-                with gr.Column():
-                    txt_in = gr.Textbox(
-                        label="Nhập văn bản cần dịch",
-                        lines=7,
-                        placeholder="Dán đoạn văn bản tiếng Trung, Anh, Nhật, Hàn... vào đây"
-                    )
-                    lang_dd = gr.Dropdown(
-                        choices=["Tiếng Việt", "Tiếng Anh", "Tiếng Trung", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Pháp"],
-                        value="Tiếng Việt",
-                        label="Dịch sang ngôn ngữ"
-                    )
-                    btn_txt = gr.Button("✨ Dịch Văn Bản", variant="primary")
+                    # Hiển thị kết quả
+                    with st.expander("📝 Xem văn bản gốc & bản dịch"):
+                        st.write("**Văn bản gốc:**", full_text)
+                        st.write("**Bản dịch:**", translated_text)
 
-                with gr.Column():
-                    txt_res = gr.Textbox(label="Kết quả bản dịch", lines=9, interactive=False)
+                    with open(output_video_path, "rb") as f:
+                        video_bytes = f.read()
+                        st.video(video_bytes)
+                        st.download_button(
+                            label="⬇️ Tải Video Đã Lồng Tiếng Về Máy",
+                            data=video_bytes,
+                            file_name="ai_dubbed_video.mp4",
+                            mime="video/mp4",
+                            use_container_width=True
+                        )
 
-            btn_txt.click(
-                fn=None,
-                inputs=[txt_in, lang_dd],
-                outputs=txt_res,
-                js=JS_TRANSLATE_TEXT
-            )
+                    # Nút Affiliate kiếm thêm hoa hồng
+                    st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) hoặc các công cụ AI tại đây.*")
 
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 7860))
-    demo.launch(server_name="0.0.0.0", server_port=port)
+            except Exception as e:
+                st.error(f"Đã xảy ra lỗi trong quá trình xử lý: {str(e)}. Vui lòng thử video ngắn hơn (dưới 1 phút).")
+
+# --- PHẦN BẢNG GIÁ GÓI MIỄN PHÍ & VIP ---
+st.markdown("---")
+st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
+p1, p2 = st.columns(2)
+
+with p1:
+    st.markdown("""
+    <div class="free-card">
+        <h3>Gói Cơ Bản (Miễn Phí)</h3>
+        <h2>0đ / vĩnh viễn</h2>
+        <ul>
+            <li>✔️ Dịch & lồng tiếng tự động bằng AI</li>
+            <li>✔️ Hỗ trợ video ngắn dưới 60 giây</li>
+            <li>✔️ Đầy đủ giọng đọc Nam / Nữ chuẩn</li>
+            <li>❌ Có hiển thị quảng cáo duy trì hệ thống</li>
+        </ul>
+    </div>
+    """, unsafe_allow_html=True)
+
+with p2:
+    st.markdown("""
+    <div class="vip-card">
+        <h3>🔥 Gói Sáng Tạo VIP</h3>
+        <h2>79.000đ / tháng</h2>
+        <ul>
+            <li>✅ <b>Không giới hạn</b> độ dài video (lên tới 15 phút)</li>
+            <li>✅ <b>Tốc độ xử lý ưu tiên</b> không cần chờ đợi</li>
+            <li>✅ <b>Tắt toàn bộ quảng cáo</b> trên trang web</li>
+            <li>✅ Hỗ trợ kỹ thuật riêng 1-1 qua Zalo</li>
+        </ul>
+        <p><b>👉 Liên hệ nâng cấp VIP qua Zalo: 09xx.xxx.xxx (Thay số của bạn)</b></p>
+    </div>
+    """, unsafe_allow_html=True)
+
+# --- NỘI DUNG HƯỚNG DẪN & FAQ CHUẨN SEO ---
+st.markdown("---")
+with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
+    st.markdown("""
+    **1. Công cụ AI Video Dubbing hoạt động như thế nào?**
+    Hệ thống sử dụng trí tuệ nhân tạo để tự động nhận diện lời thoại trong video gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới tự nhiên ghép lại vào video.
+
+    **2. Làm sao để video lồng tiếng hay và khớp nhất?**
+    Bạn nên chọn các video có giọng nói rõ ràng, ít tạp âm nền và độ dài dưới 60 giây để hệ thống miễn phí xử lý nhanh nhất.
+
+    **3. Chính sách bảo mật & Quyền riêng tư:**
+    Mọi video bạn tải lên đều được xử lý trong bộ nhớ tạm và **tự động xóa vĩnh viễn** ngay sau khi hoàn tất, chúng tôi không lưu trữ dữ liệu cá nhân của người dùng.
+    """)
