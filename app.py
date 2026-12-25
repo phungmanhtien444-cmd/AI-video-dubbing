@@ -8,14 +8,12 @@ from deep_translator import GoogleTranslator
 import edge_tts
 from moviepy.editor import VideoFileClip, AudioFileClip
 
-# Cấu hình trang web chuẩn SEO & Mobile
 st.set_page_config(
     page_title="AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động",
     page_icon="🎙️",
     layout="wide"
 )
 
-# CSS làm đẹp giao diện, ẩn menu thừa của Streamlit và tạo khung VIP
 st.markdown("""
 <style>
     #MainMenu {visibility: hidden;}
@@ -53,7 +51,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- TIÊU ĐỀ TRANG WEB ---
 st.markdown("""
 <div class="main-header">
     <h1>🎙️ AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động</h1>
@@ -61,10 +58,8 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# --- VỊ TRÍ QUẢNG CÁO 1: BANNER TRÊN CÙNG ---
 st.markdown('<div class="ad-box">📢 [VỊ TRÍ ĐẶT MÃ QUẢNG CÁO NGANG 728x90 - Dán mã Adsterra / Google AdSense vào đây]</div>', unsafe_allow_html=True)
 
-# --- BỐ CỤC CHÍNH ---
 col_left, col_main, col_right = st.columns([1, 2.5, 1])
 
 with col_left:
@@ -73,19 +68,17 @@ with col_left:
 with col_right:
     st.markdown('<div class="ad-box" style="height: 450px; display: flex; align-items: center; justify-content: center;">📢 [QUẢNG CÁO DỌC PHẢI<br>160x600]</div>', unsafe_allow_html=True)
 
-# Hàm tạo giọng đọc AI bằng Edge-TTS
 async def generate_voice(text, voice, output_audio):
     communicate = edge_tts.Communicate(text, voice)
     await communicate.save(output_audio)
 
-# Tải mô hình Whisper bản nhẹ (tiny) để không tràn RAM miễn phí của Render
 @st.cache_resource
 def load_whisper():
     return WhisperModel("tiny", device="cpu", compute_type="int8")
 
 with col_main:
     st.subheader("📤 Tải video của bạn lên")
-    uploaded_file = st.file_uploader("Chọn file video (MP4, MOV, AVI - Khuyên dùng dưới 60 giây để xử lý nhanh)", type=["mp4", "mov", "avi"])
+    uploaded_file = st.file_uploader("Chọn file video (MP4, MOV, AVI - Khuyên dùng dưới 60 giây)", type=["mp4", "mov", "avi"])
 
     c1, c2 = st.columns(2)
     with c1:
@@ -106,10 +99,8 @@ with col_main:
             format_func=lambda x: x[0]
         )
 
-    # Nút bấm xử lý
     if uploaded_file is not None:
         if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
-            # VỊ TRÍ QUẢNG CÁO 2: HIỂN THỊ TRONG LÚC NGƯỜI DÙNG CHỜ XỬ LÝ
             st.markdown('<div class="ad-box">⏳ <b>Đang xử lý video bằng AI...</b><br>📢 [Vị trí đặt Quảng Cáo 300x250 khi người dùng chờ đợi]</div>', unsafe_allow_html=True)
 
             progress_bar = st.progress(0)
@@ -117,11 +108,10 @@ with col_main:
 
             try:
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    # 1. Lưu video & tách âm thanh ra file WAV (Khắc phục triệt để lỗi metadata_errors)
                     status_text.info("Bước 1/4: Đang tách âm thanh từ video...")
                     input_video_path = os.path.join(tmpdir, "input.mp4")
                     extracted_audio_path = os.path.join(tmpdir, "extracted.wav")
-                    
+
                     with open(input_video_path, "wb") as f:
                         f.write(uploaded_file.read())
 
@@ -130,11 +120,10 @@ with col_main:
                         video_clip.close()
                         st.error("Video này không có âm thanh gốc để dịch!")
                         st.stop()
-                    
+
                     video_clip.audio.write_audiofile(extracted_audio_path, fps=16000, nbytes=2, codec="pcm_s16le", logger=None)
                     progress_bar.progress(25)
 
-                    # 2. Nhận diện giọng nói từ file WAV chuẩn
                     status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
                     model = load_whisper()
                     segments, _ = model.transcribe(extracted_audio_path)
@@ -142,23 +131,19 @@ with col_main:
 
                     if not full_text:
                         video_clip.close()
-                        st.error("Không tìm thấy giọng nói rõ ràng trong video này. Vui lòng thử video khác!")
+                        st.error("Không tìm thấy giọng nói rõ ràng trong video này!")
                         st.stop()
                     progress_bar.progress(50)
 
-                    # 3. Dịch văn bản
                     status_text.info("Bước 3/4: Đang dịch nội dung sang ngôn ngữ bạn chọn...")
                     translated_text = GoogleTranslator(source='auto', target=target_lang[1]).translate(full_text)
                     progress_bar.progress(75)
 
-                    # 4. Tạo giọng đọc AI & Ghép vào video
                     status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và xuất video...")
                     dub_audio_path = os.path.join(tmpdir, "dub.mp3")
                     asyncio.run(generate_voice(translated_text, voice_choice[1], dub_audio_path))
 
                     audio_clip = AudioFileClip(dub_audio_path)
-
-                    # Cắt âm thanh nếu dài hơn video để tránh lỗi
                     if audio_clip.duration > video_clip.duration:
                         audio_clip = audio_clip.subclip(0, video_clip.duration)
 
@@ -172,7 +157,6 @@ with col_main:
                     progress_bar.progress(100)
                     status_text.success("✅ Hoàn tất lồng tiếng video!")
 
-                    # Hiển thị kết quả
                     with st.expander("📝 Xem văn bản gốc & bản dịch"):
                         st.write("**Văn bản gốc:**", full_text)
                         st.write("**Bản dịch:**", translated_text)
@@ -188,13 +172,11 @@ with col_main:
                             use_container_width=True
                         )
 
-                    # Nút Affiliate kiếm thêm hoa hồng
-                    st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) hoặc các công cụ AI tại đây.*")
+                    st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) tại đây.*")
 
             except Exception as e:
-                st.error(f"Đã xảy ra lỗi trong quá trình xử lý: {str(e)}. Vui lòng thử video ngắn hơn (dưới 1 phút).")
+                st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử video ngắn hơn (dưới 1 phút).")
 
-# --- PHẦN BẢNG GIÁ GÓI MIỄN PHÍ & VIP ---
 st.markdown("---")
 st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
 p1, p2 = st.columns(2)
@@ -228,11 +210,8 @@ with p2:
     </div>
     """, unsafe_allow_html=True)
 
-# --- NỘI DUNG HƯỚNG DẪN & FAQ CHUẨN SEO ---
 st.markdown("---")
 with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
-    st.markdown("""
-    **1. Công cụ AI Video Dubbing hoạt động như thế nào?**
-    Hệ thống sử dụng trí tuệ nhân tạo để tự động nhận diện lời thoại trong video gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới tự nhiên ghép lại vào video.
-
-    **2. Làm sao để video lồng tiếng hay và khớp nhất?**
+    st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
+    st.write("**2. Mẹo để lồng tiếng chuẩn nhất:** Chọn video có giọng nói rõ ràng, ít tạp âm và dài dưới 60 giây.")
+    st.write("**3. Chính sách bảo mật:** Video tải lên được xử lý tạm thời và tự động xóa vĩnh viễn ngay sau khi xong.")
