@@ -14,6 +14,14 @@ st.set_page_config(
     layout="wide"
 )
 
+# Khởi tạo bộ nhớ phiên để giữ video kết quả không bị biến mất
+if "result_video" not in st.session_state:
+    st.session_state.result_video = None
+if "orig_text" not in st.session_state:
+    st.session_state.orig_text = ""
+if "trans_text" not in st.session_state:
+    st.session_state.trans_text = ""
+
 st.markdown("""
 <style>
     #MainMenu {visibility: hidden;}
@@ -73,11 +81,9 @@ async def generate_voice(text, voice, output_audio):
     await communicate.save(output_audio)
 
 def smart_translate(text, src_lang, dest_lang):
-    # Thử Google trước, nếu IP Render bị giới hạn sẽ tự động chuyển sang MyMemory ngay lập tức
     try:
         return GoogleTranslator(source='auto', target=dest_lang).translate(text)
     except Exception:
-        # Chuyển đổi mã ngôn ngữ cho tương thích MyMemory
         src_map = {"zh-CN": "zh-CN", "en-US": "en-GB", "ko-KR": "ko-KR", "ja-JP": "ja-JP", "vi-VN": "vi-VN"}
         dest_map = {"vi": "vi-VN", "en": "en-GB", "zh-CN": "zh-CN", "ko": "ko-KR"}
         s_code = src_map.get(src_lang, "zh-CN")
@@ -121,6 +127,8 @@ with col_main:
 
     if uploaded_file is not None:
         if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
+            # Xóa kết quả cũ trước khi chạy video mới
+            st.session_state.result_video = None
             st.markdown('<div class="ad-box">⏳ <b>Đang xử lý video bằng AI...</b><br>📢 [Vị trí đặt Quảng Cáo 300x250 khi người dùng chờ đợi]</div>', unsafe_allow_html=True)
 
             progress_bar = st.progress(0)
@@ -133,7 +141,7 @@ with col_main:
                     extracted_audio_path = os.path.join(tmpdir, "extracted.wav")
 
                     with open(input_video_path, "wb") as f:
-                        f.write(uploaded_file.read())
+                        f.write(uploaded_file.getvalue())
 
                     video_clip = VideoFileClip(input_video_path)
                     if video_clip.audio is None:
@@ -175,28 +183,36 @@ with col_main:
                     video_clip.close()
                     audio_clip.close()
                     final_video.close()
+
+                    # Lưu kết quả vào bộ nhớ phiên để hiển thị cố định
+                    with open(output_video_path, "rb") as f:
+                        st.session_state.result_video = f.read()
+                    st.session_state.orig_text = full_text
+                    st.session_state.trans_text = translated_text
+
                     progress_bar.progress(100)
                     status_text.success("✅ Hoàn tất lồng tiếng video!")
 
-                    with st.expander("📝 Xem văn bản gốc & bản dịch", expanded=True):
-                        st.write("**Văn bản gốc:**", full_text)
-                        st.write("**Bản dịch:**", translated_text)
-
-                    with open(output_video_path, "rb") as f:
-                        video_bytes = f.read()
-                        st.video(video_bytes)
-                        st.download_button(
-                            label="⬇️ Tải Video Đã Lồng Tiếng Về Máy",
-                            data=video_bytes,
-                            file_name="ai_dubbed_video.mp4",
-                            mime="video/mp4",
-                            use_container_width=True
-                        )
-
-                    st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) tại đây.*")
-
             except Exception as e:
                 st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử lại sau ít giây.")
+
+    # HIỂN THỊ VIDEO KẾT QUẢ CỐ ĐỊNH TRÊN MÀN HÌNH
+    if st.session_state.result_video is not None:
+        st.markdown("---")
+        st.success("🎉 Video của bạn đã được lồng tiếng xong! Bạn có thể xem trực tiếp hoặc tải về bên dưới:")
+        with st.expander("📝 Xem văn bản gốc & bản dịch", expanded=True):
+            st.write("**Văn bản gốc:**", st.session_state.orig_text)
+            st.write("**Bản dịch:**", st.session_state.trans_text)
+
+        st.video(st.session_state.result_video)
+        st.download_button(
+            label="⬇️ Tải Video Đã Lồng Tiếng Về Máy",
+            data=st.session_state.result_video,
+            file_name="ai_dubbed_video.mp4",
+            mime="video/mp4",
+            use_container_width=True
+        )
+        st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) tại đây.*")
 
 st.markdown("---")
 st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
@@ -225,13 +241,3 @@ with p2:
             <li>✅ <b>Không giới hạn</b> độ dài video (lên tới 15 phút)</li>
             <li>✅ <b>Tốc độ xử lý ưu tiên</b> không cần chờ đợi</li>
             <li>✅ <b>Tắt toàn bộ quảng cáo</b> trên trang web</li>
-            <li>✅ Hỗ trợ kỹ thuật riêng 1-1 qua Zalo</li>
-        </ul>
-        <p><b>👉 Liên hệ nâng cấp VIP qua Zalo: 09xx.xxx.xxx (Thay số của bạn)</b></p>
-    </div>
-    """, unsafe_allow_html=True)
-
-st.markdown("---")
-with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
-    st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
-    st.write("**2. Mẹo để lồng tiếng chuẩn nhất:** Chọn đúng ngôn ngữ gốc của video (ví dụ video Douyin thì chọn Tiếng Trung) và dài dưới 60 giây.")
