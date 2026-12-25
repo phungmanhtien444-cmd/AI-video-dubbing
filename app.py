@@ -47,10 +47,7 @@ with col_right:
     st.markdown('<div class="ad-box" style="height: 450px; display: flex; align-items: center; justify-content: center;">📢 [QUẢNG CÁO DỌC PHẢI<br>160x600]</div>', unsafe_allow_html=True)
 
 def get_duration(file_path):
-    cmd = [
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", file_path
-    ]
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file_path]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         return float(res.stdout.strip())
@@ -127,13 +124,7 @@ with col_main:
 
                     video_dur = get_duration(input_video_path)
 
-                    # Lọc tần số giọng nói (200Hz - 3500Hz) để loại bớt nhạc nền giúp nghe chuẩn hơn
-                    cmd_extract = [
-                        "ffmpeg", "-y", "-i", input_video_path,
-                        "-vn", "-af", "highpass=f=200,lowpass=f=3500",
-                        "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                        extracted_audio_path
-                    ]
+                    cmd_extract = ["ffmpeg", "-y", "-i", input_video_path, "-vn", "-af", "highpass=f=200,lowpass=f=3500", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", extracted_audio_path]
                     subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
                     if not os.path.exists(extracted_audio_path):
@@ -146,7 +137,6 @@ with col_main:
                     recognizer.energy_threshold = 300
                     recognizer.dynamic_energy_threshold = True
 
-                    # Chia nhỏ file âm thanh mỗi 12 giây để AI nghe không bị sót câu
                     chunk_len = 12
                     texts = []
                     total_chunks = max(1, int(video_dur // chunk_len) + 1)
@@ -156,10 +146,7 @@ with col_main:
                         if start_t >= video_dur:
                             break
                         chunk_path = os.path.join(tmpdir, f"chunk_{i}.wav")
-                        subprocess.run([
-                            "ffmpeg", "-y", "-i", extracted_audio_path,
-                            "-ss", str(start_t), "-t", str(chunk_len), chunk_path
-                        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.run(["ffmpeg", "-y", "-i", extracted_audio_path, "-ss", str(start_t), "-t", str(chunk_len), chunk_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
                         if os.path.exists(chunk_path):
                             with sr.AudioFile(chunk_path) as source:
@@ -186,20 +173,23 @@ with col_main:
                     output_video_path = os.path.join(tmpdir, "output_dubbed.mp4")
                     asyncio.run(generate_voice(translated_text, voice_choice[1], "+5%", dub_audio_path))
 
-                    # Tự động điều chỉnh tốc độ giọng đọc nếu dài hơn video gốc
                     dub_dur = get_duration(dub_audio_path)
                     final_dub_path = os.path.join(tmpdir, "final_dub.mp3")
                     if video_dur > 0 and dub_dur > video_dur:
                         speed_ratio = min(1.5, max(1.0, dub_dur / video_dur))
-                        subprocess.run([
-                            "ffmpeg", "-y", "-i", dub_audio_path,
-                            "-filter:a", f"atempo={speed_ratio:.2f}", final_dub_path
-                        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.run(["ffmpeg", "-y", "-i", dub_audio_path, "-filter:a", f"atempo={speed_ratio:.2f}", final_dub_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     else:
                         final_dub_path = dub_audio_path
 
-                    # Ghép tiếng mới vào video (Giữ nguyên 100% độ dài video gốc, không cắt xén)
                     if keep_bg_music:
-                        cmd_merge = [
-                            "ffmpeg", "-y", "-i", input_video_path, "-i", final_dub_path,
-                            "-filter_complex", "[0:a]volume=0.18[bg];[1:a]volume=1.3[fg];[bg][fg]amix=inputs=2:duration=first[aout]",
+                        cmd_merge = ["ffmpeg", "-y", "-i", input_video_path, "-i", final_dub_path, "-filter_complex", "[0:a]volume=0.18[bg];[1:a]volume=1.3[fg];[bg][fg]amix=inputs=2:duration=first[aout]", "-c:v", "copy", "-map", "0:v:0", "-map", "[aout]", "-c:a", "aac", output_video_path]
+                    else:
+                        cmd_merge = ["ffmpeg", "-y", "-i", input_video_path, "-i", final_dub_path, "-c:v", "copy", "-c:a", "aac", "-map", "0:v:0", "-map", "1:a:0", output_video_path]
+                    subprocess.run(cmd_merge, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                    with open(output_video_path, "rb") as f:
+                        st.session_state.result_video = f.read()
+                    st.session_state.orig_text = full_text
+                    st.session_state.trans_text = translated_text
+
+                    progress_bar.progress(100)
