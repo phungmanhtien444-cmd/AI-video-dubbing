@@ -109,7 +109,7 @@ with col_main:
     # Nút bấm xử lý
     if uploaded_file is not None:
         if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
-            # VỊ TRÍ QUẢNG CÁO 2: HIỂN THỊ TRONG LÚC NGƯỜI DÙNG CHỜ XỬ LÝ (TỶ LỆ XEM CAO NHẤT)
+            # VỊ TRÍ QUẢNG CÁO 2: HIỂN THỊ TRONG LÚC NGƯỜI DÙNG CHỜ XỬ LÝ
             st.markdown('<div class="ad-box">⏳ <b>Đang xử lý video bằng AI...</b><br>📢 [Vị trí đặt Quảng Cáo 300x250 khi người dùng chờ đợi]</div>', unsafe_allow_html=True)
 
             progress_bar = st.progress(0)
@@ -117,20 +117,31 @@ with col_main:
 
             try:
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    # 1. Lưu video tạm
-                    status_text.info("Bước 1/4: Đang đọc dữ liệu video...")
+                    # 1. Lưu video & tách âm thanh ra file WAV (Khắc phục triệt để lỗi metadata_errors)
+                    status_text.info("Bước 1/4: Đang tách âm thanh từ video...")
                     input_video_path = os.path.join(tmpdir, "input.mp4")
+                    extracted_audio_path = os.path.join(tmpdir, "extracted.wav")
+                    
                     with open(input_video_path, "wb") as f:
                         f.write(uploaded_file.read())
-                    progress_bar.progress(20)
 
-                    # 2. Tách âm thanh và nhận diện giọng nói
+                    video_clip = VideoFileClip(input_video_path)
+                    if video_clip.audio is None:
+                        video_clip.close()
+                        st.error("Video này không có âm thanh gốc để dịch!")
+                        st.stop()
+                    
+                    video_clip.audio.write_audiofile(extracted_audio_path, fps=16000, nbytes=2, codec="pcm_s16le", logger=None)
+                    progress_bar.progress(25)
+
+                    # 2. Nhận diện giọng nói từ file WAV chuẩn
                     status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
                     model = load_whisper()
-                    segments, _ = model.transcribe(input_video_path)
+                    segments, _ = model.transcribe(extracted_audio_path)
                     full_text = " ".join([seg.text for seg in segments]).strip()
 
                     if not full_text:
+                        video_clip.close()
                         st.error("Không tìm thấy giọng nói rõ ràng trong video này. Vui lòng thử video khác!")
                         st.stop()
                     progress_bar.progress(50)
@@ -145,7 +156,6 @@ with col_main:
                     dub_audio_path = os.path.join(tmpdir, "dub.mp3")
                     asyncio.run(generate_voice(translated_text, voice_choice[1], dub_audio_path))
 
-                    video_clip = VideoFileClip(input_video_path)
                     audio_clip = AudioFileClip(dub_audio_path)
 
                     # Cắt âm thanh nếu dài hơn video để tránh lỗi
@@ -226,8 +236,3 @@ with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (
     Hệ thống sử dụng trí tuệ nhân tạo để tự động nhận diện lời thoại trong video gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới tự nhiên ghép lại vào video.
 
     **2. Làm sao để video lồng tiếng hay và khớp nhất?**
-    Bạn nên chọn các video có giọng nói rõ ràng, ít tạp âm nền và độ dài dưới 60 giây để hệ thống miễn phí xử lý nhanh nhất.
-
-    **3. Chính sách bảo mật & Quyền riêng tư:**
-    Mọi video bạn tải lên đều được xử lý trong bộ nhớ tạm và **tự động xóa vĩnh viễn** ngay sau khi hoàn tất, chúng tôi không lưu trữ dữ liệu cá nhân của người dùng.
-    """)
