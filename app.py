@@ -14,7 +14,6 @@ st.set_page_config(
     layout="wide"
 )
 
-# Khởi tạo bộ nhớ phiên để giữ video kết quả không bị biến mất
 if "result_video" not in st.session_state:
     st.session_state.result_video = None
 if "orig_text" not in st.session_state:
@@ -22,49 +21,20 @@ if "orig_text" not in st.session_state:
 if "trans_text" not in st.session_state:
     st.session_state.trans_text = ""
 
-st.markdown("""
-<style>
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-    .main-header {
-        text-align: center;
-        padding: 1.5rem 0;
-        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-        color: white;
-        border-radius: 12px;
-        margin-bottom: 1.5rem;
-    }
-    .ad-box {
-        background-color: #f1f5f9;
-        border: 2px dashed #94a3b8;
-        border-radius: 8px;
-        padding: 15px;
-        text-align: center;
-        color: #475569;
-        font-size: 14px;
-        margin: 15px 0;
-    }
-    .vip-card {
-        background: #fffbeb;
-        border: 2px solid #f59e0b;
-        border-radius: 12px;
-        padding: 20px;
-    }
-    .free-card {
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 12px;
-        padding: 20px;
-    }
-</style>
-""", unsafe_allow_html=True)
+st.markdown(
+    '<style>#MainMenu {visibility: hidden;} footer {visibility: hidden;} '
+    '.main-header {text-align: center; padding: 1.5rem 0; background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); color: white; border-radius: 12px; margin-bottom: 1.5rem;} '
+    '.ad-box {background-color: #f1f5f9; border: 2px dashed #94a3b8; border-radius: 8px; padding: 15px; text-align: center; color: #475569; font-size: 14px; margin: 15px 0;} '
+    '.vip-card {background: #fffbeb; border: 2px solid #f59e0b; border-radius: 12px; padding: 20px;} '
+    '.free-card {background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px;}</style>',
+    unsafe_allow_html=True
+)
 
-st.markdown("""
-<div class="main-header">
-    <h1>🎙️ AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động</h1>
-    <p>Chuyển đổi ngôn ngữ video sang Tiếng Việt tự nhiên chỉ trong 1 click - Miễn phí 100%</p>
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    '<div class="main-header"><h1>🎙️ AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động</h1>'
+    '<p>Chuyển đổi ngôn ngữ video sang Tiếng Việt tự nhiên chỉ trong 1 click - Miễn phí 100%</p></div>',
+    unsafe_allow_html=True
+)
 
 st.markdown('<div class="ad-box">📢 [VỊ TRÍ ĐẶT MÃ QUẢNG CÁO NGANG 728x90 - Dán mã Adsterra / Google AdSense vào đây]</div>', unsafe_allow_html=True)
 
@@ -127,7 +97,6 @@ with col_main:
 
     if uploaded_file is not None:
         if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
-            # Xóa kết quả cũ trước khi chạy video mới
             st.session_state.result_video = None
             st.markdown('<div class="ad-box">⏳ <b>Đang xử lý video bằng AI...</b><br>📢 [Vị trí đặt Quảng Cáo 300x250 khi người dùng chờ đợi]</div>', unsafe_allow_html=True)
 
@@ -184,7 +153,6 @@ with col_main:
                     audio_clip.close()
                     final_video.close()
 
-                    # Lưu kết quả vào bộ nhớ phiên để hiển thị cố định
                     with open(output_video_path, "rb") as f:
                         st.session_state.result_video = f.read()
                     st.session_state.orig_text = full_text
@@ -196,10 +164,9 @@ with col_main:
             except Exception as e:
                 st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử lại sau ít giây.")
 
-    # HIỂN THỊ VIDEO KẾT QUẢ CỐ ĐỊNH TRÊN MÀN HÌNH
     if st.session_state.result_video is not None:
         st.markdown("---")
-        st.success("🎉 Video của bạn đã được lồng tiếng xong! Bạn có thể xem trực tiếp hoặc tải về bên dưới:")
+        st.success("🎉 Video của bạn đã được lồng tiếng xong! Xem trực tiếp hoặc tải về bên dưới:")
         with st.expander("📝 Xem văn bản gốc & bản dịch", expanded=True):
             st.write("**Văn bản gốc:**", st.session_state.orig_text)
             st.write("**Bản dịch:**", st.session_state.trans_text)
@@ -219,25 +186,26 @@ st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
 p1, p2 = st.columns(2)
 
 with p1:
-    st.markdown("""
-    <div class="free-card">
-        <h3>Gói Cơ Bản (Miễn Phí)</h3>
-        <h2>0đ / vĩnh viễn</h2>
-        <ul>
-            <li>✔️ Dịch & lồng tiếng tự động bằng AI</li>
-            <li>✔️ Hỗ trợ video ngắn dưới 60 giây</li>
-            <li>✔️ Đầy đủ giọng đọc Nam / Nữ chuẩn</li>
-            <li>❌ Có hiển thị quảng cáo duy trì hệ thống</li>
-        </ul>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        '<div class="free-card"><h3>Gói Cơ Bản (Miễn Phí)</h3><h2>0đ / vĩnh viễn</h2>'
+        '<p>✔️ Dịch & lồng tiếng tự động bằng AI<br>'
+        '✔️ Hỗ trợ video ngắn dưới 60 giây<br>'
+        '✔️ Đầy đủ giọng đọc Nam / Nữ chuẩn<br>'
+        '❌ Có hiển thị quảng cáo duy trì hệ thống</p></div>',
+        unsafe_allow_html=True
+    )
 
 with p2:
-    st.markdown("""
-    <div class="vip-card">
-        <h3>🔥 Gói Sáng Tạo VIP</h3>
-        <h2>79.000đ / tháng</h2>
-        <ul>
-            <li>✅ <b>Không giới hạn</b> độ dài video (lên tới 15 phút)</li>
-            <li>✅ <b>Tốc độ xử lý ưu tiên</b> không cần chờ đợi</li>
-            <li>✅ <b>Tắt toàn bộ quảng cáo</b> trên trang web</li>
+    st.markdown(
+        '<div class="vip-card"><h3>🔥 Gói Sáng Tạo VIP</h3><h2>79.000đ / tháng</h2>'
+        '<p>✅ <b>Không giới hạn</b> độ dài video (lên tới 15 phút)<br>'
+        '✅ <b>Tốc độ xử lý ưu tiên</b> không cần chờ đợi<br>'
+        '✅ <b>Tắt toàn bộ quảng cáo</b> trên trang web<br>'
+        '✅ Hỗ trợ kỹ thuật riêng 1-1 qua Zalo</p>'
+        '<p><b>👉 Liên hệ nâng cấp VIP qua Zalo: 09xx.xxx.xxx (Thay số của bạn)</b></p></div>',
+        unsafe_allow_html=True
+    )
+
+st.markdown("---")
+with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
+    st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
