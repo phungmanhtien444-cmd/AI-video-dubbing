@@ -1,5 +1,5 @@
 streamlit
-faster-whisper
+SpeechRecognition
 deep-translator
 edge-tts
 moviepy==1.0.3
