@@ -32,7 +32,7 @@ st.markdown(
 
 st.markdown(
     '<div class="main-header"><h1>🎙️ AI Video Dubbing - Dịch & Lồng Tiếng Video Tự Động</h1>'
-    '<p>Chuyển đổi ngôn ngữ video sang Tiếng Việt tự nhiên chỉ trong 1 click - Miễn phí 100%</p></div>',
+    '<p>Chuyển đổi ngôn ngữ video sang Tiếng Việt tự nhiên - Giữ nguyên chất lượng & thời lượng gốc</p></div>',
     unsafe_allow_html=True
 )
 
@@ -46,8 +46,19 @@ with col_left:
 with col_right:
     st.markdown('<div class="ad-box" style="height: 450px; display: flex; align-items: center; justify-content: center;">📢 [QUẢNG CÁO DỌC PHẢI<br>160x600]</div>', unsafe_allow_html=True)
 
-async def generate_voice(text, voice, output_audio):
-    communicate = edge_tts.Communicate(text, voice)
+def get_duration(file_path):
+    cmd = [
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", file_path
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        return float(res.stdout.strip())
+    except Exception:
+        return 0.0
+
+async def generate_voice(text, voice, rate_str, output_audio):
+    communicate = edge_tts.Communicate(text, voice, rate=rate_str)
     await communicate.save(output_audio)
 
 def smart_translate(text, src_lang, dest_lang):
@@ -95,6 +106,8 @@ with col_main:
             format_func=lambda x: x[0]
         )
 
+    keep_bg_music = st.checkbox("🎵 Giữ lại nhạc nền gốc nhỏ phía sau giọng lồng tiếng", value=True)
+
     if uploaded_file is not None:
         if st.button("🚀 Bắt đầu dịch & Lồng tiếng ngay", type="primary", use_container_width=True):
             st.session_state.result_video = None
@@ -105,17 +118,20 @@ with col_main:
 
             try:
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    status_text.info("Bước 1/4: Đang tách âm thanh siêu tốc bằng FFmpeg...")
+                    status_text.info("Bước 1/4: Đang tách & lọc tạp âm giọng nói bằng FFmpeg...")
                     input_video_path = os.path.join(tmpdir, "input.mp4")
                     extracted_audio_path = os.path.join(tmpdir, "extracted.wav")
 
                     with open(input_video_path, "wb") as f:
                         f.write(uploaded_file.getvalue())
 
-                    # Tách âm thanh bằng FFmpeg (tốn cực ít RAM)
+                    video_dur = get_duration(input_video_path)
+
+                    # Lọc tần số giọng nói (200Hz - 3500Hz) để loại bớt nhạc nền giúp nghe chuẩn hơn
                     cmd_extract = [
                         "ffmpeg", "-y", "-i", input_video_path,
-                        "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                        "-vn", "-af", "highpass=f=200,lowpass=f=3500",
+                        "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
                         extracted_audio_path
                     ]
                     subprocess.run(cmd_extract, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -125,87 +141,65 @@ with col_main:
                         st.stop()
                     progress_bar.progress(25)
 
-                    status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
+                    status_text.info("Bước 2/4: AI đang phân tích từng đoạn lời thoại...")
                     recognizer = sr.Recognizer()
-                    with sr.AudioFile(extracted_audio_path) as source:
-                        audio_data = recognizer.record(source)
-                        try:
-                            full_text = recognizer.recognize_google(audio_data, language=source_lang[1])
-                        except sr.UnknownValueError:
-                            st.error("AI không nghe rõ lời thoại trong video (có thể do nhạc nền quá to hoặc chọn sai ngôn ngữ gốc).")
-                            st.stop()
-                    progress_bar.progress(50)
+                    recognizer.energy_threshold = 300
+                    recognizer.dynamic_energy_threshold = True
 
-                    status_text.info("Bước 3/4: Đang dịch nội dung sang ngôn ngữ bạn chọn...")
+                    # Chia nhỏ file âm thanh mỗi 12 giây để AI nghe không bị sót câu
+                    chunk_len = 12
+                    texts = []
+                    total_chunks = max(1, int(video_dur // chunk_len) + 1)
+
+                    for i in range(total_chunks):
+                        start_t = i * chunk_len
+                        if start_t >= video_dur:
+                            break
+                        chunk_path = os.path.join(tmpdir, f"chunk_{i}.wav")
+                        subprocess.run([
+                            "ffmpeg", "-y", "-i", extracted_audio_path,
+                            "-ss", str(start_t), "-t", str(chunk_len), chunk_path
+                        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                        if os.path.exists(chunk_path):
+                            with sr.AudioFile(chunk_path) as source:
+                                audio_data = recognizer.record(source)
+                                try:
+                                    part_text = recognizer.recognize_google(audio_data, language=source_lang[1])
+                                    if part_text.strip():
+                                        texts.append(part_text.strip())
+                                except Exception:
+                                    pass
+
+                    full_text = " ".join(texts).strip()
+                    if not full_text:
+                        st.error("AI không nghe rõ lời thoại trong video (có thể do nhạc nền quá to hoặc chọn sai ngôn ngữ gốc).")
+                        st.stop()
+                    progress_bar.progress(55)
+
+                    status_text.info("Bước 3/4: Đang dịch mượt mà theo ngữ cảnh...")
                     translated_text = smart_translate(full_text, source_lang[1], target_lang[1])
                     progress_bar.progress(75)
 
-                    status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và ghép vào video...")
+                    status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng & khớp thời lượng gốc...")
                     dub_audio_path = os.path.join(tmpdir, "dub.mp3")
                     output_video_path = os.path.join(tmpdir, "output_dubbed.mp4")
-                    asyncio.run(generate_voice(translated_text, voice_choice[1], dub_audio_path))
+                    asyncio.run(generate_voice(translated_text, voice_choice[1], "+5%", dub_audio_path))
 
-                    # Ghép tiếng mới vào video bằng FFmpeg (-c:v copy giữ nguyên video gốc, không ngốn RAM)
-                    cmd_merge = [
-                        "ffmpeg", "-y", "-i", input_video_path, "-i", dub_audio_path,
-                        "-c:v", "copy", "-c:a", "aac", "-map", "0:v:0", "-map", "1:a:0",
-                        "-shortest", output_video_path
-                    ]
-                    subprocess.run(cmd_merge, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    # Tự động điều chỉnh tốc độ giọng đọc nếu dài hơn video gốc
+                    dub_dur = get_duration(dub_audio_path)
+                    final_dub_path = os.path.join(tmpdir, "final_dub.mp3")
+                    if video_dur > 0 and dub_dur > video_dur:
+                        speed_ratio = min(1.5, max(1.0, dub_dur / video_dur))
+                        subprocess.run([
+                            "ffmpeg", "-y", "-i", dub_audio_path,
+                            "-filter:a", f"atempo={speed_ratio:.2f}", final_dub_path
+                        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    else:
+                        final_dub_path = dub_audio_path
 
-                    with open(output_video_path, "rb") as f:
-                        st.session_state.result_video = f.read()
-                    st.session_state.orig_text = full_text
-                    st.session_state.trans_text = translated_text
-
-                    progress_bar.progress(100)
-                    status_text.success("✅ Hoàn tất lồng tiếng video!")
-
-            except Exception as e:
-                st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử lại sau ít giây.")
-
-    if st.session_state.result_video is not None:
-        st.markdown("---")
-        st.success("🎉 Video của bạn đã được lồng tiếng xong! Xem trực tiếp hoặc tải về bên dưới:")
-        with st.expander("📝 Xem văn bản gốc & bản dịch", expanded=True):
-            st.write("**Văn bản gốc:**", st.session_state.orig_text)
-            st.write("**Bản dịch:**", st.session_state.trans_text)
-
-        st.video(st.session_state.result_video)
-        st.download_button(
-            label="⬇️ Tải Video Đã Lồng Tiếng Về Máy",
-            data=st.session_state.result_video,
-            file_name="ai_dubbed_video.mp4",
-            mime="video/mp4",
-            use_container_width=True
-        )
-        st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) tại đây.*")
-
-st.markdown("---")
-st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
-p1, p2 = st.columns(2)
-
-with p1:
-    st.markdown(
-        '<div class="free-card"><h3>Gói Cơ Bản (Miễn Phí)</h3><h2>0đ / vĩnh viễn</h2>'
-        '<p>✔️ Dịch & lồng tiếng tự động bằng AI<br>'
-        '✔️ Hỗ trợ video ngắn dưới 60 giây<br>'
-        '✔️ Đầy đủ giọng đọc Nam / Nữ chuẩn<br>'
-        '❌ Có hiển thị quảng cáo duy trì hệ thống</p></div>',
-        unsafe_allow_html=True
-    )
-
-with p2:
-    st.markdown(
-        '<div class="vip-card"><h3>🔥 Gói Sáng Tạo VIP</h3><h2>79.000đ / tháng</h2>'
-        '<p>✅ <b>Không giới hạn</b> độ dài video (lên tới 15 phút)<br>'
-        '✅ <b>Tốc độ xử lý ưu tiên</b> không cần chờ đợi<br>'
-        '✅ <b>Tắt toàn bộ quảng cáo</b> trên trang web<br>'
-        '✅ Hỗ trợ kỹ thuật riêng 1-1 qua Zalo</p>'
-        '<p><b>👉 Liên hệ nâng cấp VIP qua Zalo: 09xx.xxx.xxx (Thay số của bạn)</b></p></div>',
-        unsafe_allow_html=True
-    )
-
-st.markdown("---")
-with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
-    st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
+                    # Ghép tiếng mới vào video (Giữ nguyên 100% độ dài video gốc, không cắt xén)
+                    if keep_bg_music:
+                        cmd_merge = [
+                            "ffmpeg", "-y", "-i", input_video_path, "-i", final_dub_path,
+                            "-filter_complex", "[0:a]volume=0.18[bg];[1:a]volume=1.3[fg];[bg][fg]amix=inputs=2:duration=first[aout]",
