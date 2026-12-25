@@ -3,7 +3,7 @@ import streamlit.components.v1 as components
 import os
 import asyncio
 import tempfile
-from faster_whisper import WhisperModel
+import speech_recognition as sr
 from deep_translator import GoogleTranslator
 import edge_tts
 from moviepy.editor import VideoFileClip, AudioFileClip
@@ -72,27 +72,35 @@ async def generate_voice(text, voice, output_audio):
     communicate = edge_tts.Communicate(text, voice)
     await communicate.save(output_audio)
 
-@st.cache_resource
-def load_whisper():
-    return WhisperModel("tiny", device="cpu", compute_type="int8")
-
 with col_main:
     st.subheader("📤 Tải video của bạn lên")
     uploaded_file = st.file_uploader("Chọn file video (MP4, MOV, AVI - Khuyên dùng dưới 60 giây)", type=["mp4", "mov", "avi"])
 
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     with c1:
+        source_lang = st.selectbox(
+            "Ngôn ngữ gốc trong video:",
+            options=[
+                ("Tiếng Trung (Phổ thông)", "zh-CN"),
+                ("Tiếng Anh (English)", "en-US"),
+                ("Tiếng Hàn (Korean)", "ko-KR"),
+                ("Tiếng Nhật (Japanese)", "ja-JP"),
+                ("Tiếng Việt", "vi-VN")
+            ],
+            format_func=lambda x: x[0]
+        )
+    with c2:
         target_lang = st.selectbox(
             "Dịch sang ngôn ngữ:",
             options=[("Tiếng Việt", "vi"), ("Tiếng Anh (English)", "en"), ("Tiếng Trung", "zh-CN"), ("Tiếng Hàn", "ko")],
             format_func=lambda x: x[0]
         )
-    with c2:
+    with c3:
         voice_choice = st.selectbox(
             "Chọn giọng đọc AI:",
             options=[
-                ("Nữ Tiếng Việt (Hoài My - Tự nhiên)", "vi-VN-HoaiMyNeural"),
-                ("Nam Tiếng Việt (Nam Minh - Trầm ấm)", "vi-VN-NamMinhNeural"),
+                ("Nữ Tiếng Việt (Hoài My)", "vi-VN-HoaiMyNeural"),
+                ("Nam Tiếng Việt (Nam Minh)", "vi-VN-NamMinhNeural"),
                 ("Nữ Tiếng Anh (Jenny)", "en-US-JennyNeural"),
                 ("Nam Tiếng Anh (Guy)", "en-US-GuyNeural")
             ],
@@ -125,14 +133,15 @@ with col_main:
                     progress_bar.progress(25)
 
                     status_text.info("Bước 2/4: AI đang nghe và chuyển giọng nói thành văn bản...")
-                    model = load_whisper()
-                    segments, _ = model.transcribe(extracted_audio_path)
-                    full_text = " ".join([seg.text for seg in segments]).strip()
-
-                    if not full_text:
-                        video_clip.close()
-                        st.error("Không tìm thấy giọng nói rõ ràng trong video này!")
-                        st.stop()
+                    recognizer = sr.Recognizer()
+                    with sr.AudioFile(extracted_audio_path) as source:
+                        audio_data = recognizer.record(source)
+                        try:
+                            full_text = recognizer.recognize_google(audio_data, language=source_lang[1])
+                        except sr.UnknownValueError:
+                            video_clip.close()
+                            st.error("AI không nghe rõ lời thoại trong video (có thể do nhạc nền quá to hoặc chọn sai ngôn ngữ gốc).")
+                            st.stop()
                     progress_bar.progress(50)
 
                     status_text.info("Bước 3/4: Đang dịch nội dung sang ngôn ngữ bạn chọn...")
@@ -157,7 +166,7 @@ with col_main:
                     progress_bar.progress(100)
                     status_text.success("✅ Hoàn tất lồng tiếng video!")
 
-                    with st.expander("📝 Xem văn bản gốc & bản dịch"):
+                    with st.expander("📝 Xem văn bản gốc & bản dịch", expanded=True):
                         st.write("**Văn bản gốc:**", full_text)
                         st.write("**Bản dịch:**", translated_text)
 
@@ -213,5 +222,5 @@ with p2:
 st.markdown("---")
 with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
     st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
-    st.write("**2. Mẹo để lồng tiếng chuẩn nhất:** Chọn video có giọng nói rõ ràng, ít tạp âm và dài dưới 60 giây.")
+    st.write("**2. Mẹo để lồng tiếng chuẩn nhất:** Chọn đúng ngôn ngữ gốc của video (ví dụ video Douyin thì chọn Tiếng Trung) và dài dưới 60 giây.")
     st.write("**3. Chính sách bảo mật:** Video tải lên được xử lý tạm thời và tự động xóa vĩnh viễn ngay sau khi xong.")
