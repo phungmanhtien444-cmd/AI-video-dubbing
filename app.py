@@ -4,7 +4,7 @@ import os
 import asyncio
 import tempfile
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
+from deep_translator import GoogleTranslator, MyMemoryTranslator
 import edge_tts
 from moviepy.editor import VideoFileClip, AudioFileClip
 
@@ -71,6 +71,18 @@ with col_right:
 async def generate_voice(text, voice, output_audio):
     communicate = edge_tts.Communicate(text, voice)
     await communicate.save(output_audio)
+
+def smart_translate(text, src_lang, dest_lang):
+    # Thử Google trước, nếu IP Render bị giới hạn sẽ tự động chuyển sang MyMemory ngay lập tức
+    try:
+        return GoogleTranslator(source='auto', target=dest_lang).translate(text)
+    except Exception:
+        # Chuyển đổi mã ngôn ngữ cho tương thích MyMemory
+        src_map = {"zh-CN": "zh-CN", "en-US": "en-GB", "ko-KR": "ko-KR", "ja-JP": "ja-JP", "vi-VN": "vi-VN"}
+        dest_map = {"vi": "vi-VN", "en": "en-GB", "zh-CN": "zh-CN", "ko": "ko-KR"}
+        s_code = src_map.get(src_lang, "zh-CN")
+        d_code = dest_map.get(dest_lang, "vi-VN")
+        return MyMemoryTranslator(source=s_code, target=d_code).translate(text[:500])
 
 with col_main:
     st.subheader("📤 Tải video của bạn lên")
@@ -145,7 +157,7 @@ with col_main:
                     progress_bar.progress(50)
 
                     status_text.info("Bước 3/4: Đang dịch nội dung sang ngôn ngữ bạn chọn...")
-                    translated_text = GoogleTranslator(source='auto', target=target_lang[1]).translate(full_text)
+                    translated_text = smart_translate(full_text, source_lang[1], target_lang[1])
                     progress_bar.progress(75)
 
                     status_text.info("Bước 4/4: Đang tạo giọng lồng tiếng AI và xuất video...")
@@ -184,7 +196,7 @@ with col_main:
                     st.markdown("💡 *Mẹo: Muốn thêm hiệu ứng chữ đẹp cho video vừa tải? Dùng thử [CapCut Pro](https://capcut.com) tại đây.*")
 
             except Exception as e:
-                st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử video ngắn hơn (dưới 1 phút).")
+                st.error(f"Đã xảy ra lỗi: {str(e)}. Vui lòng thử lại sau ít giây.")
 
 st.markdown("---")
 st.header("💎 Nâng Cấp Tài Khoản Sáng Tạo")
@@ -223,4 +235,3 @@ st.markdown("---")
 with st.expander("📖 Hướng dẫn sử dụng & Câu hỏi thường gặp (FAQ)", expanded=True):
     st.write("**1. Công cụ hoạt động thế nào?** AI tự nhận diện lời thoại gốc, dịch sang ngôn ngữ bạn chọn và tạo giọng đọc mới ghép vào video.")
     st.write("**2. Mẹo để lồng tiếng chuẩn nhất:** Chọn đúng ngôn ngữ gốc của video (ví dụ video Douyin thì chọn Tiếng Trung) và dài dưới 60 giây.")
-    st.write("**3. Chính sách bảo mật:** Video tải lên được xử lý tạm thời và tự động xóa vĩnh viễn ngay sau khi xong.")
