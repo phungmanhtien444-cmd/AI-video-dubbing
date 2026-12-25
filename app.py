@@ -1,5 +1,5 @@
 import streamlit as st
-import os, asyncio, tempfile, subprocess
+import os, asyncio, tempfile, subprocess, gc
 import whisper
 from deep_translator import GoogleTranslator, MyMemoryTranslator
 import edge_tts
@@ -20,7 +20,7 @@ col_r.markdown('<div class="ad" style="height:420px;display:flex;align-items:cen
 
 @st.cache_resource
 def load_model():
-    return whisper.load_model("base")
+    return whisper.load_model("tiny")
 
 def get_dur(path):
     res = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], stdout=subprocess.PIPE, text=True)
@@ -64,6 +64,7 @@ with col_m:
                 res = model.transcribe(wav_path, language=src_lang[1], fp16=False)
                 segments = res.get("segments", [])
                 full_t = " ".join([s["text"].strip() for s in segments]).strip()
+                gc.collect()
                 if not full_t:
                     st.error("Không tìm thấy lời thoại trong video!")
                     st.stop()
